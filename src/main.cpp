@@ -138,8 +138,9 @@ enum ScreenState
   STATE_RENAME,
   STATE_LV_UI,       // 右滑進入：SquareLine 指針錶面
   STATE_MAIN,        // 中央主畫面：寵物互動與摸摸
-  STATE_ACTIONS,     // 左滑進入：FEED / PLAY / VISIT 功能頁
+  STATE_ACTIONS,     // 左滑進入：FEED / PLAY(or WORKOUT) / ITEM / VISIT 功能頁
   STATE_FEED_SELECT, // 點擊 FEED 進入：食物選擇頁
+  STATE_ITEM_SELECT, // 點擊 ITEM 進入：依角色選擇玩具或健身器材
   STATE_SETTINGS,    // ACTIONS 再左滑進入：Detect Wi-Fi / Password / Reset 設定頁
   STATE_VISIT        // 連線串門子畫面
 };
@@ -148,10 +149,12 @@ ScreenState currentState = STATE_SELECT;
 struct PetData
 {
   bool initialized = false;
-  int type = 0; // 0: CAT, 1: DOG
+  int type = 0; // 0: CAT, 1: DOG, 2: LIFTER
   char name[12] = "MOCHI";
   int hunger = 80;
   int happiness = 80;
+  int coins = 2000;  // 預設 2000
+  int ownedItem = 0; // 0: 無, 1: BELL, 2: BALL, 3: DUMBELL, 4: TREADMILL
 };
 
 PetData myPet;
@@ -195,7 +198,7 @@ static lv_point_t minPts[2];
 static lv_point_t secPts[2];
 
 // ==========================================
-// 3. Pixel 公仔與食物點陣圖資料
+// 3. Pixel 公仔、食物與道具點陣圖資料
 // ==========================================
 // 0=透明, 1=深色輪廓/五官, 2=主色, 3=陰影/腮紅/耳內, 4=眼亮點
 const uint8_t DOG_PIXEL_16[16][16] = {
@@ -234,6 +237,25 @@ const uint8_t CAT_PIXEL_16[16][16] = {
     {0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0},
     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
 
+// 舉重角色（移除 Barbell、雙手放下）[cite: 3]
+const uint8_t LIFTER_PIXEL_16[16][16] = {
+    {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0},
+    {0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0},
+    {0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0},
+    {0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0},
+    {0, 0, 1, 2, 4, 1, 2, 2, 2, 2, 1, 4, 2, 1, 0, 0},
+    {0, 0, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 0, 0},
+    {0, 0, 1, 3, 2, 2, 2, 1, 1, 2, 2, 2, 3, 1, 0, 0},
+    {0, 0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 0, 0, 0},
+    {0, 0, 1, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 1, 0, 0},
+    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
+    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
+    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
+    {0, 0, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 1, 0, 0},
+    {0, 0, 0, 1, 2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 0, 0},
+    {0, 0, 0, 1, 4, 4, 1, 0, 0, 1, 4, 4, 1, 0, 0, 0},
+    {0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0}};
+
 const uint8_t BONE_PIXEL_8[8][8] = {
     {0, 1, 1, 0, 0, 1, 1, 0},
     {1, 2, 2, 1, 1, 2, 2, 1},
@@ -263,6 +285,50 @@ const uint8_t MEAT_PIXEL_8[8][8] = {
     {0, 1, 2, 2, 2, 2, 1, 0},
     {0, 0, 1, 1, 1, 1, 0, 0},
     {0, 0, 0, 0, 0, 0, 0, 0}};
+
+// 貓狗玩具 1：鈴鐺 BELL (8x8)
+const uint8_t BELL_PIXEL_8[8][8] = {
+    {0, 0, 0, 1, 1, 0, 0, 0},
+    {0, 0, 1, 2, 2, 1, 0, 0},
+    {0, 1, 2, 2, 2, 2, 1, 0},
+    {0, 1, 2, 3, 3, 2, 1, 0},
+    {1, 2, 2, 2, 2, 2, 2, 1},
+    {1, 1, 1, 1, 1, 1, 1, 1},
+    {0, 0, 0, 1, 3, 0, 0, 0},
+    {0, 0, 0, 0, 1, 0, 0, 0}};
+
+// 貓狗玩具 2：毛球 BALL (8x8)
+const uint8_t BALL_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 1, 1, 0, 0},
+    {0, 1, 2, 3, 2, 2, 1, 0},
+    {1, 2, 3, 2, 2, 2, 2, 1},
+    {1, 2, 2, 2, 3, 2, 2, 1},
+    {1, 2, 2, 3, 2, 2, 2, 1},
+    {1, 2, 2, 2, 2, 2, 3, 1},
+    {0, 1, 2, 2, 2, 3, 1, 0},
+    {0, 0, 1, 1, 1, 1, 0, 0}};
+
+// 人類器材 1：啞鈴 DUMBELL (8x8)
+const uint8_t DUMBELL_PIXEL_8[8][8] = {
+    {0, 0, 0, 0, 0, 0, 0, 0},
+    {1, 1, 0, 0, 0, 0, 1, 1},
+    {1, 2, 1, 0, 0, 1, 2, 1},
+    {1, 2, 1, 1, 1, 1, 2, 1},
+    {1, 2, 1, 3, 3, 1, 2, 1},
+    {1, 2, 1, 0, 0, 1, 2, 1},
+    {1, 1, 0, 0, 0, 0, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0}};
+
+// 人類器材 2：跑步機 TREADMILL (8x8)
+const uint8_t TREADMILL_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 0, 0, 0, 0},
+    {0, 0, 1, 3, 0, 0, 0, 0},
+    {0, 0, 1, 2, 0, 0, 0, 0},
+    {0, 0, 1, 2, 1, 0, 0, 0},
+    {0, 1, 1, 2, 2, 1, 1, 0},
+    {1, 2, 2, 2, 2, 2, 2, 1},
+    {1, 1, 1, 1, 1, 1, 1, 1},
+    {0, 1, 0, 0, 0, 0, 1, 0}};
 
 // ==========================================
 // 4. C++ 函式原型宣告
@@ -299,6 +365,7 @@ void drawProgressBar(int x, int y, int w, int h, int val, uint16_t color, String
 void drawPageDots(int activeIdx, int yPos);
 void renderActionsPage();
 void renderFeedSelectPage();
+void renderItemSelectPage();
 void renderSettingsPage();
 void renderUI();
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress);
@@ -672,10 +739,9 @@ void updateSquareLineClockUI(int hh, int mm, int ss, int day, const char *petNam
   (void)happy;
 
   // 若 ui.h 中名稱為 ui_LblDate，取消下方註解即可顯示 DD 日期
-  if (ui_LblDate != nullptr)
-  {
-    lv_label_set_text(ui_LblDate, dayBuf);
-  }
+  // if (ui_LblDate != nullptr) {
+  //   lv_label_set_text(ui_LblDate, dayBuf);
+  // }
   (void)dayBuf;
 
   updateAnalogClockLVUI(hh, mm, ss);
@@ -692,6 +758,8 @@ void savePet()
   prefs.putString("name", myPet.name);
   prefs.putInt("hunger", myPet.hunger);
   prefs.putInt("happy", myPet.happiness);
+  prefs.putInt("coins", myPet.coins);
+  prefs.putInt("item", myPet.ownedItem);
   prefs.end();
 }
 
@@ -706,6 +774,8 @@ void loadPet()
     strncpy(myPet.name, n.c_str(), sizeof(myPet.name));
     myPet.hunger = prefs.getInt("hunger", 80);
     myPet.happiness = prefs.getInt("happy", 80);
+    myPet.coins = prefs.getInt("coins", 2000);
+    myPet.ownedItem = prefs.getInt("item", 0);
     currentState = STATE_MAIN;
   }
   prefs.end();
@@ -723,6 +793,8 @@ void resetPetData()
   strcpy(myPet.name, "MOCHI");
   myPet.hunger = 80;
   myPet.happiness = 80;
+  myPet.coins = 2000;
+  myPet.ownedItem = 0;
 
   currentAction = "IDLE";
   animFrame = 0;
@@ -892,10 +964,37 @@ void drawPetCharacter(int cx, int cy, int type, String state, int frame)
     drawPixelPet16(cx, cy, DOG_PIXEL_16, scale,
                    TFT_WHITE, tft.color565(200, 205, 215), TFT_WHITE);
   }
+  else if (type == 2)
+  {
+    drawPixelPet16(cx, cy, LIFTER_PIXEL_16, scale,
+                   tft.color565(245, 196, 168), tft.color565(185, 45, 55), TFT_WHITE);
+  }
   else
   {
     drawPixelPet16(cx, cy, CAT_PIXEL_16, scale,
                    tft.color565(155, 102, 58), tft.color565(225, 165, 130), TFT_YELLOW);
+  }
+
+  if (myPet.ownedItem > 0 && state != "EAT")
+  {
+    int itemX = cx + 42;
+    int itemY = cy + 12 + ((frame % 2 == 0) ? 0 : -2);
+    if (myPet.ownedItem == 1)
+    {
+      drawPixelSprite8(itemX, itemY, BELL_PIXEL_8, 3, TFT_GOLD, TFT_YELLOW);
+    }
+    else if (myPet.ownedItem == 2)
+    {
+      drawPixelSprite8(itemX, itemY, BALL_PIXEL_8, 3, TFT_CYAN, TFT_WHITE);
+    }
+    else if (myPet.ownedItem == 3)
+    {
+      drawPixelSprite8(itemX, itemY, DUMBELL_PIXEL_8, 3, TFT_SILVER, TFT_RED);
+    }
+    else if (myPet.ownedItem == 4)
+    {
+      drawPixelSprite8(itemX, itemY, TREADMILL_PIXEL_8, 3, TFT_LIGHTGREY, TFT_CYAN);
+    }
   }
 
   if (state == "EAT")
@@ -937,29 +1036,42 @@ void renderActionsPage()
 
   canvas.setTextColor(TFT_CYAN);
   canvas.setTextSize(2);
-  canvas.setCursor(56, 16);
+  canvas.setCursor(56, 12);
   canvas.print("ACTIONS");
 
   canvas.setTextColor(TFT_LIGHTGREY);
   canvas.setTextSize(1);
-  canvas.setCursor(36, 40);
-  canvas.printf("%s  H:%d%%  <3:%d%%", myPet.name, myPet.hunger, myPet.happiness);
+  canvas.setCursor(22, 34);
+  canvas.printf("%s H:%d%% <3:%d%% $%d", myPet.name, myPet.hunger, myPet.happiness, myPet.coins);
 
   // 1. FEED
-  canvas.fillRoundRect(25, 58, 190, 44, 12, tft.color565(210, 110, 40));
+  canvas.fillRoundRect(25, 48, 190, 36, 10, tft.color565(210, 110, 40));
   canvas.setTextColor(TFT_WHITE);
   canvas.setTextSize(2);
-  canvas.setCursor(92, 72);
+  canvas.setCursor(92, 58);
   canvas.print("FEED");
 
-  // 2. PLAY
-  canvas.fillRoundRect(25, 110, 190, 44, 12, tft.color565(60, 150, 90));
-  canvas.setCursor(92, 124);
-  canvas.print("PLAY");
+  // 2. PLAY（選了舉重角色 type == 2 時顯示 WORKOUT）
+  canvas.fillRoundRect(25, 90, 190, 36, 10, tft.color565(60, 150, 90));
+  if (myPet.type == 2)
+  {
+    canvas.setCursor(74, 100);
+    canvas.print("WORKOUT");
+  }
+  else
+  {
+    canvas.setCursor(92, 100);
+    canvas.print("PLAY");
+  }
 
-  // 3. VISIT
-  canvas.fillRoundRect(25, 162, 190, 44, 12, tft.color565(60, 110, 200));
-  canvas.setCursor(86, 176);
+  // 3. ITEM
+  canvas.fillRoundRect(25, 132, 190, 36, 10, tft.color565(155, 95, 195));
+  canvas.setCursor(92, 142);
+  canvas.print("ITEM");
+
+  // 4. VISIT
+  canvas.fillRoundRect(25, 174, 190, 36, 10, tft.color565(60, 110, 200));
+  canvas.setCursor(86, 184);
   canvas.print("VISIT");
 
   canvas.setTextSize(1);
@@ -1018,6 +1130,53 @@ void renderFeedSelectPage()
   canvas.fillRoundRect(65, 216, 110, 38, 10, tft.color565(70, 75, 90));
   canvas.setTextSize(2);
   canvas.setCursor(92, 227);
+  canvas.print("BACK");
+}
+
+void renderItemSelectPage()
+{
+  canvas.fillScreen(tft.color565(28, 26, 40));
+
+  bool isHuman = (myPet.type == 2);
+
+  canvas.setTextColor(TFT_MAGENTA);
+  canvas.setTextSize(2);
+  canvas.setCursor(isHuman ? 44 : 40, 14);
+  canvas.print(isHuman ? "GYM ITEMS" : "TOY ITEMS");
+
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(24, 40);
+  canvas.printf("COINS: $%d   OWNED: %d", myPet.coins, myPet.ownedItem);
+
+  const char *item1Name = isHuman ? "DUMBELL" : "BELL";
+  const char *item1Cost = isHuman ? "$600" : "$300";
+  const char *item2Name = isHuman ? "TREADMILL" : "BALL";
+  const char *item2Cost = isHuman ? "$1200" : "$500";
+
+  // 選項 1
+  canvas.fillRoundRect(20, 64, 200, 52, 10, tft.color565(65, 75, 105));
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setTextSize(2);
+  canvas.setCursor(32, 82);
+  canvas.print(item1Name);
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(154, 82);
+  canvas.print(item1Cost);
+
+  // 選項 2
+  canvas.fillRoundRect(20, 126, 200, 52, 10, tft.color565(65, 95, 85));
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(32, 144);
+  canvas.print(item2Name);
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(142, 144);
+  canvas.print(item2Cost);
+
+  // BACK
+  canvas.fillRoundRect(65, 204, 110, 40, 10, tft.color565(70, 75, 90));
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(92, 216);
   canvas.print("BACK");
 }
 
@@ -1153,6 +1312,12 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
+  if (currentState == STATE_ITEM_SELECT)
+  {
+    renderItemSelectPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
   if (currentState == STATE_SETTINGS)
   {
     renderSettingsPage();
@@ -1166,17 +1331,17 @@ void renderUI()
   {
     canvas.setTextColor(TFT_YELLOW);
     canvas.setTextSize(2);
-    canvas.setCursor(38, 25);
+    canvas.setCursor(38, 22);
     canvas.print("CHOOSE PET!");
 
-    const char *types[2] = {"CAT", "DOG"};
-    for (int i = 0; i < 2; i++)
+    const char *types[3] = {"CAT", "DOG", "LIFTER"};
+    for (int i = 0; i < 3; i++)
     {
-      int bx = 25, by = 85 + i * 72;
-      canvas.fillRoundRect(bx, by, 190, 54, 12, tft.color565(60, 70, 95));
-      canvas.drawRoundRect(bx, by, 190, 54, 12, TFT_WHITE);
+      int bx = 25, by = 66 + i * 62;
+      canvas.fillRoundRect(bx, by, 190, 50, 12, tft.color565(60, 70, 95));
+      canvas.drawRoundRect(bx, by, 190, 50, 12, TFT_WHITE);
       canvas.setTextColor(TFT_WHITE);
-      canvas.setCursor(bx + 70, by + 19);
+      canvas.setCursor(i == 2 ? (bx + 56) : (bx + 72), by + 17);
       canvas.print(types[i]);
     }
   }
@@ -1220,7 +1385,7 @@ void renderUI()
     drawProgressBar(20, 55, 92, 12, myPet.hunger, TFT_ORANGE, "HUNGER");
     drawProgressBar(128, 55, 92, 12, myPet.happiness, TFT_PINK, "HEART");
 
-    drawPetCharacter(120, 148, myPet.type, currentAction, animFrame);
+    drawPetCharacter(110, 148, myPet.type, currentAction, animFrame);
 
     canvas.setTextSize(1);
     canvas.setTextColor(tft.color565(150, 160, 180));
@@ -1415,9 +1580,9 @@ void handleTouch()
 
       if (currentState == STATE_SELECT)
       {
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 3; i++)
         {
-          if (ty > 85 + i * 72 && ty < 139 + i * 72)
+          if (ty > 66 + i * 62 && ty < 116 + i * 62)
           {
             myPet.type = i;
             memset(myPet.name, 0, sizeof(myPet.name));
@@ -1461,11 +1626,11 @@ void handleTouch()
       {
         if (tx > 25 && tx < 215)
         {
-          if (ty > 58 && ty < 102)
+          if (ty > 48 && ty < 84)
           {
             currentState = STATE_FEED_SELECT;
           }
-          else if (ty > 110 && ty < 154)
+          else if (ty > 90 && ty < 126)
           {
             myPet.happiness = min(100, myPet.happiness + 15);
             myPet.hunger = max(0, myPet.hunger - 5);
@@ -1474,7 +1639,11 @@ void handleTouch()
             savePet();
             currentState = STATE_MAIN;
           }
-          else if (ty > 162 && ty < 206)
+          else if (ty > 132 && ty < 168)
+          {
+            currentState = STATE_ITEM_SELECT;
+          }
+          else if (ty > 174 && ty < 210)
           {
             currentState = STATE_VISIT;
             friendFound = false;
@@ -1515,6 +1684,38 @@ void handleTouch()
           currentState = STATE_MAIN;
         }
         else if (ty > 212 && ty < 258)
+        {
+          currentState = STATE_ACTIONS;
+        }
+      }
+      else if (currentState == STATE_ITEM_SELECT)
+      {
+        bool isHuman = (myPet.type == 2);
+        int cost1 = isHuman ? 600 : 300;
+        int cost2 = isHuman ? 1200 : 500;
+        int id1 = isHuman ? 3 : 1;
+        int id2 = isHuman ? 4 : 2;
+
+        if (tx > 20 && tx < 220)
+        {
+          if (ty > 64 && ty < 116 && myPet.coins >= cost1)
+          {
+            myPet.coins -= cost1;
+            myPet.ownedItem = id1;
+            myPet.happiness = min(100, myPet.happiness + 10);
+            savePet();
+            currentState = STATE_MAIN;
+          }
+          else if (ty > 126 && ty < 178 && myPet.coins >= cost2)
+          {
+            myPet.coins -= cost2;
+            myPet.ownedItem = id2;
+            myPet.happiness = min(100, myPet.happiness + 15);
+            savePet();
+            currentState = STATE_MAIN;
+          }
+        }
+        if (ty > 200 && ty < 248)
         {
           currentState = STATE_ACTIONS;
         }
@@ -1675,7 +1876,7 @@ void loop()
     lastDecayTime = now;
     if (currentState == STATE_MAIN || currentState == STATE_LV_UI ||
         currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT ||
-        currentState == STATE_SETTINGS)
+        currentState == STATE_ITEM_SELECT || currentState == STATE_SETTINGS)
     {
       myPet.hunger = max(0, myPet.hunger - 1);
       myPet.happiness = max(0, myPet.happiness - 1);
