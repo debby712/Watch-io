@@ -26,7 +26,8 @@ extern "C" {
 #include "ui_events.h"
 
 ///////////////////// SCREENS ////////////////////
-#include "ui_Screen1.h"
+#include "ui_WatchScreen.h"
+#include "ui_BgPetScreen.h"
 
 ///////////////////// VARIABLES ////////////////////
 
@@ -36,6 +37,9 @@ extern lv_obj_t * ui____initial_actions0;
 // IMAGES AND IMAGE SETS
 LV_IMG_DECLARE(
     ui_img_gemini_generated_image_ujwcvzujwcvzujwc_png);    // assets/Gemini_Generated_Image_ujwcvzujwcvzujwc.png
+LV_IMG_DECLARE(ui_img_bg_pet_morning_png);    // assets/BG_PET_MORNING.png
+LV_IMG_DECLARE(ui_img_bg_pet_night_png);    // assets/BG_PET_NIGHT.png
+LV_IMG_DECLARE(ui_img_main_bg_png);    // assets/Main_bg.png
 
 // UI INIT
 void ui_init(void);

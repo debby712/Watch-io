@@ -5,7 +5,7 @@
 
 #include "ui.h"
 
-lv_obj_t * ui_Screen1 = NULL;
+lv_obj_t * ui_WatchScreen = NULL;
 lv_obj_t * ui_Image1 = NULL;
 lv_obj_t * ui_LblTime = NULL;
 lv_obj_t * ui_LblDate = NULL;
@@ -14,12 +14,12 @@ lv_obj_t * ui_canvasclock = NULL;
 
 // build funtions
 
-void ui_Screen1_screen_init(void)
+void ui_WatchScreen_screen_init(void)
 {
-    ui_Screen1 = lv_obj_create(NULL);
-    lv_obj_clear_flag(ui_Screen1, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
+    ui_WatchScreen = lv_obj_create(NULL);
+    lv_obj_clear_flag(ui_WatchScreen, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
 
-    ui_Image1 = lv_img_create(ui_Screen1);
+    ui_Image1 = lv_img_create(ui_WatchScreen);
     lv_img_set_src(ui_Image1, &ui_img_gemini_generated_image_ujwcvzujwcvzujwc_png);
     lv_obj_set_width(ui_Image1, LV_SIZE_CONTENT);   /// 240
     lv_obj_set_height(ui_Image1, LV_SIZE_CONTENT);    /// 1120
@@ -28,13 +28,13 @@ void ui_Screen1_screen_init(void)
     lv_obj_clear_flag(ui_Image1, LV_OBJ_FLAG_SCROLLABLE);      /// Flags
     lv_img_set_zoom(ui_Image1, 68);
 
-    ui_LblTime = lv_label_create(ui_Screen1);
+    ui_LblTime = lv_label_create(ui_WatchScreen);
     lv_obj_set_width(ui_LblTime, LV_SIZE_CONTENT);   /// 1
     lv_obj_set_height(ui_LblTime, LV_SIZE_CONTENT);    /// 1
     lv_obj_set_align(ui_LblTime, LV_ALIGN_CENTER);
     lv_label_set_text(ui_LblTime, "12");
 
-    ui_LblDate = lv_label_create(ui_Screen1);
+    ui_LblDate = lv_label_create(ui_WatchScreen);
     lv_obj_set_width(ui_LblDate, LV_SIZE_CONTENT);   /// 1
     lv_obj_set_height(ui_LblDate, LV_SIZE_CONTENT);    /// 1
     lv_obj_set_x(ui_LblDate, 54);
@@ -42,7 +42,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_align(ui_LblDate, LV_ALIGN_CENTER);
     lv_label_set_text(ui_LblDate, "12");
 
-    ui_canvasclock = lv_obj_create(ui_Screen1);
+    ui_canvasclock = lv_obj_create(ui_WatchScreen);
     lv_obj_remove_style_all(ui_canvasclock);
     lv_obj_set_width(ui_canvasclock, 240);
     lv_obj_set_height(ui_canvasclock, 672);
@@ -51,12 +51,12 @@ void ui_Screen1_screen_init(void)
 
 }
 
-void ui_Screen1_screen_destroy(void)
+void ui_WatchScreen_screen_destroy(void)
 {
-    if(ui_Screen1) lv_obj_del(ui_Screen1);
+    if(ui_WatchScreen) lv_obj_del(ui_WatchScreen);
 
     // NULL screen variables
-    ui_Screen1 = NULL;
+    ui_WatchScreen = NULL;
     ui_Image1 = NULL;
     ui_LblTime = NULL;
     ui_LblDate = NULL;

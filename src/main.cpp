@@ -1,8 +1,8 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <Preferences.h>
-#include <WiFi.h>
-#include <esp_now.h>
+#include <NimBLEDevice.h>
+#include <sys/time.h>
 #include <time.h>
 #include <math.h>
 #include <lvgl.h>
@@ -10,39 +10,24 @@
 extern "C"
 {
 #include "ui/ui.h"
+  extern lv_obj_t *ui_WatchScreen;
+  extern lv_obj_t *ui_BgPetScreen;
+  extern lv_obj_t *ui_MainBg;
 }
 
 // ==========================================
-// 0. Wi-Fi 與 UTC+8 NTP 設定
+// 0. NimBLE 服務、時間對時與串門子設定
 // ==========================================
-static const long GMT_OFFSET_SEC = 8 * 3600; // UTC+8
-static const int DAYLIGHT_SEC = 0;
-static const char *NTP_SERVER_1 = "pool.ntp.org";
-static const char *NTP_SERVER_2 = "time.nist.gov";
+static const char *BLE_DEVICE_NAME = "MOCHI_WATCH";
+static const char *TIME_SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+static const char *TIME_CHAR_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
+static const uint16_t PET_MFG_ID = 0x0999;
+static const long TZ_OFFSET_SEC = 8 * 3600; // UTC+8
 
-char wifiSsid[33] = "";
-char wifiPassword[65] = "";
-String wifiStatusMsg = "NOT SET";
-
-unsigned long lastNtpSyncAttempt = 0;
-const unsigned long NTP_RESYNC_INTERVAL_MS = 30UL * 60UL * 1000UL;
-
-// Wi-Fi 掃描、密碼輸入與重置確認狀態
-static const int MAX_SCAN_ITEMS = 5;
-String scannedSSIDs[MAX_SCAN_ITEMS];
-int scannedRSSIs[MAX_SCAN_ITEMS];
-int scannedCount = 0;
-int selectedSsidIdx = -1;
-
-bool editingPassword = false;
-bool confirmResetPet = false;
-int editPassIdx = 0;
-int editCharIdx = 0;
-const char passCharset[] =
-    "abcdefghijklmnopqrstuvwxyz"
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    "0123456789"
-    "!@#$%^&*()-_=+.";
+String bleStatusMsg = "BLE INIT";
+bool bleConnected = false;
+bool bleTimeSynced = false;
+bool bleScanBusy = false;
 
 // ==========================================
 // 1. LovyanGFX 硬體驅動設定 (Waveshare 1.69")
@@ -130,66 +115,76 @@ LGFX_Sprite canvas(&tft);
 Preferences prefs;
 
 // ==========================================
-// 2. 頁面狀態、寵物資料與共用計時變數
+// 2. 頁面狀態、Pixel Art 背景陣列與共用全域變數
 // ==========================================
 enum ScreenState
 {
   STATE_SELECT,
   STATE_RENAME,
-  STATE_LV_UI,       // 右滑進入：SquareLine 指針錶面
-  STATE_MAIN,        // 中央主畫面：寵物互動與摸摸
-  STATE_ACTIONS,     // 左滑進入：FEED / PLAY(or WORKOUT) / ITEM / VISIT 功能頁
-  STATE_FEED_SELECT, // 點擊 FEED 進入：食物選擇頁
-  STATE_ITEM_SELECT, // 點擊 ITEM 進入：依角色選擇玩具或健身器材
-  STATE_SETTINGS,    // ACTIONS 再左滑進入：Detect Wi-Fi / Password / Reset 設定頁
-  STATE_VISIT        // 連線串門子畫面
+  STATE_LV_UI,
+  STATE_MAIN,
+  STATE_ACTIONS,
+  STATE_FEED_SELECT,
+  STATE_ITEM_SELECT,
+  STATE_PLAY_ITEM_SELECT,
+  STATE_SETTINGS,
+  STATE_VISIT
 };
 ScreenState currentState = STATE_SELECT;
 
-struct PetData
+// 240x280 RGB565 Pixel Art 背景陣列（請於獨立標頭檔/原始檔定義 pixelArtBg240x280）
+// extern const uint16_t pixelArtBg240x280[240 * 280];
+#include "pixel_bg.h"
+#include "sprites.h"
+#include "ui_cards.h"
+#include "evolution.h"
+#include "animations.h"
+
+struct PetBeaconPayload
 {
-  bool initialized = false;
-  int type = 0; // 0: CAT, 1: DOG, 2: LIFTER
-  char name[12] = "MOCHI";
-  int hunger = 80;
-  int happiness = 80;
-  int coins = 2000;  // 預設 2000
-  int ownedItem = 0; // 0: 無, 1: BELL, 2: BALL, 3: DUMBELL, 4: TREADMILL
+  uint8_t type;
+  uint8_t stage;
+  uint8_t hunger;
+  uint8_t happiness;
+  char name[12];
 };
 
 PetData myPet;
 PetData friendPet;
 bool friendFound = false;
 unsigned long lastFriendSeen = 0;
+bool confirmResetPet = false;
 
-int selectedFoodType = 0; // 0: BONE, 1: FISH, 2: MEAT
+int selectedFoodType = 0;
+int activePlayItem = 0;
+int lastBoughtSlotIdx = -1;
+unsigned long lastBoughtAnimMs = 0;
 
-// 1 分鐘無操作自動休眠
 const unsigned long IDLE_TIMEOUT_MS = 60000;
 unsigned long lastActivityTime = 0;
 bool isSleeping = false;
 unsigned long wakeIgnoreTouchUntil = 0;
 
-// 動畫與計時器
-unsigned long lastDecayTime = 0;
+unsigned long lastHungerDecayTime = 0;
+unsigned long lastHappyDecayTime = 0;
+unsigned long lastStageCheckTime = 0;
+unsigned long elapsedStageMs = 0;
 unsigned long lastAnimTime = 0;
 unsigned long lastLvTickTime = 0;
+unsigned long lastBleAdvUpdate = 0;
 unsigned long actionEndTime = 0;
 String currentAction = "IDLE";
 int animFrame = 0;
 int petDistance = 0;
 
-// 滑動手勢追蹤
 uint16_t touchStartX = 0, touchStartY = 0;
 uint16_t lastTouchX = 0, lastTouchY = 0;
 bool wasTouching = false;
 bool swipeHandled = false;
 
-// 寵物改名用變數
 int nameCharIdx = 0;
 const char nameCharset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
 
-// 指針錶物件與端點陣列（LVGL 8.x）
 static lv_obj_t *hourHandObj = nullptr;
 static lv_obj_t *minHandObj = nullptr;
 static lv_obj_t *secHandObj = nullptr;
@@ -197,148 +192,21 @@ static lv_point_t hourPts[2];
 static lv_point_t minPts[2];
 static lv_point_t secPts[2];
 
-// ==========================================
-// 3. Pixel 公仔、食物與道具點陣圖資料
-// ==========================================
-// 0=透明, 1=深色輪廓/五官, 2=主色, 3=陰影/腮紅/耳內, 4=眼亮點
-const uint8_t DOG_PIXEL_16[16][16] = {
-    {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 0, 0},
-    {0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0},
-    {1, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 1},
-    {1, 2, 2, 1, 2, 4, 1, 2, 2, 1, 4, 2, 1, 2, 2, 1},
-    {1, 2, 2, 1, 2, 1, 1, 2, 2, 1, 1, 2, 1, 2, 2, 1},
-    {1, 2, 2, 1, 2, 2, 2, 1, 1, 2, 2, 2, 1, 2, 2, 1},
-    {1, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1, 2, 2, 1},
-    {0, 1, 2, 1, 2, 3, 3, 3, 3, 3, 3, 2, 1, 2, 1, 0},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 0, 0},
-    {0, 0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 1, 0, 0},
-    {0, 0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 1, 0},
-    {0, 0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 1, 0},
-    {0, 0, 0, 1, 2, 2, 1, 2, 2, 1, 3, 3, 2, 1, 0, 0},
-    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0},
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+static bool mainScreenDirty = true;
+static int lastRenderedAnimFrame = -1;
+static String lastRenderedAction = "";
+static int lastRenderedHunger = -1;
+static int lastRenderedHappy = -1;
+static int lastRenderedCoins = -1;
+static int lastRenderedStage = -1;
 
-const uint8_t CAT_PIXEL_16[16][16] = {
-    {0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0},
-    {0, 1, 2, 3, 1, 0, 0, 0, 0, 0, 0, 1, 3, 2, 1, 0},
-    {0, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 0},
-    {1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1},
-    {1, 2, 2, 2, 4, 1, 2, 2, 2, 2, 1, 4, 2, 2, 2, 1},
-    {1, 2, 2, 2, 1, 1, 2, 3, 3, 2, 1, 1, 2, 2, 2, 1},
-    {1, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 1},
-    {0, 1, 2, 2, 3, 3, 1, 2, 2, 1, 3, 3, 2, 2, 1, 0},
-    {0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0},
-    {0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0},
-    {0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 1, 1, 0},
-    {0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 1, 0},
-    {0, 0, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 1, 0},
-    {0, 0, 0, 1, 3, 1, 1, 1, 1, 1, 3, 3, 3, 1, 0, 0},
-    {0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0},
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
-
-// 舉重角色（移除 Barbell、雙手放下）[cite: 3]
-const uint8_t LIFTER_PIXEL_16[16][16] = {
-    {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0},
-    {0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0},
-    {0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0},
-    {0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0},
-    {0, 0, 1, 2, 4, 1, 2, 2, 2, 2, 1, 4, 2, 1, 0, 0},
-    {0, 0, 1, 2, 1, 1, 2, 2, 2, 2, 1, 1, 2, 1, 0, 0},
-    {0, 0, 1, 3, 2, 2, 2, 1, 1, 2, 2, 2, 3, 1, 0, 0},
-    {0, 0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 0, 0, 0},
-    {0, 0, 1, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 1, 0, 0},
-    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
-    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
-    {0, 1, 2, 2, 1, 3, 3, 3, 3, 3, 3, 1, 2, 2, 1, 0},
-    {0, 0, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 1, 0, 0},
-    {0, 0, 0, 1, 2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 0, 0},
-    {0, 0, 0, 1, 4, 4, 1, 0, 0, 1, 4, 4, 1, 0, 0, 0},
-    {0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0}};
-
-const uint8_t BONE_PIXEL_8[8][8] = {
-    {0, 1, 1, 0, 0, 1, 1, 0},
-    {1, 2, 2, 1, 1, 2, 2, 1},
-    {0, 1, 2, 2, 2, 2, 1, 0},
-    {0, 0, 1, 3, 3, 1, 0, 0},
-    {0, 0, 1, 2, 2, 1, 0, 0},
-    {0, 1, 2, 2, 2, 2, 1, 0},
-    {1, 2, 2, 1, 1, 2, 2, 1},
-    {0, 1, 1, 0, 0, 1, 1, 0}};
-
-const uint8_t FISH_PIXEL_8[8][8] = {
-    {0, 0, 0, 1, 1, 0, 0, 0},
-    {0, 0, 1, 2, 2, 1, 0, 0},
-    {0, 1, 2, 3, 2, 2, 1, 0},
-    {0, 1, 2, 2, 2, 2, 1, 0},
-    {0, 0, 1, 2, 2, 1, 0, 0},
-    {0, 0, 0, 1, 1, 0, 0, 0},
-    {0, 0, 1, 2, 2, 1, 0, 0},
-    {0, 1, 2, 1, 1, 2, 1, 0}};
-
-const uint8_t MEAT_PIXEL_8[8][8] = {
-    {0, 0, 1, 1, 1, 1, 0, 0},
-    {0, 1, 2, 2, 2, 3, 1, 0},
-    {1, 2, 2, 3, 2, 2, 2, 1},
-    {1, 2, 2, 2, 2, 2, 2, 1},
-    {1, 2, 3, 2, 2, 3, 2, 1},
-    {0, 1, 2, 2, 2, 2, 1, 0},
-    {0, 0, 1, 1, 1, 1, 0, 0},
-    {0, 0, 0, 0, 0, 0, 0, 0}};
-
-// 貓狗玩具 1：鈴鐺 BELL (8x8)
-const uint8_t BELL_PIXEL_8[8][8] = {
-    {0, 0, 0, 1, 1, 0, 0, 0},
-    {0, 0, 1, 2, 2, 1, 0, 0},
-    {0, 1, 2, 2, 2, 2, 1, 0},
-    {0, 1, 2, 3, 3, 2, 1, 0},
-    {1, 2, 2, 2, 2, 2, 2, 1},
-    {1, 1, 1, 1, 1, 1, 1, 1},
-    {0, 0, 0, 1, 3, 0, 0, 0},
-    {0, 0, 0, 0, 1, 0, 0, 0}};
-
-// 貓狗玩具 2：毛球 BALL (8x8)
-const uint8_t BALL_PIXEL_8[8][8] = {
-    {0, 0, 1, 1, 1, 1, 0, 0},
-    {0, 1, 2, 3, 2, 2, 1, 0},
-    {1, 2, 3, 2, 2, 2, 2, 1},
-    {1, 2, 2, 2, 3, 2, 2, 1},
-    {1, 2, 2, 3, 2, 2, 2, 1},
-    {1, 2, 2, 2, 2, 2, 3, 1},
-    {0, 1, 2, 2, 2, 3, 1, 0},
-    {0, 0, 1, 1, 1, 1, 0, 0}};
-
-// 人類器材 1：啞鈴 DUMBELL (8x8)
-const uint8_t DUMBELL_PIXEL_8[8][8] = {
-    {0, 0, 0, 0, 0, 0, 0, 0},
-    {1, 1, 0, 0, 0, 0, 1, 1},
-    {1, 2, 1, 0, 0, 1, 2, 1},
-    {1, 2, 1, 1, 1, 1, 2, 1},
-    {1, 2, 1, 3, 3, 1, 2, 1},
-    {1, 2, 1, 0, 0, 1, 2, 1},
-    {1, 1, 0, 0, 0, 0, 1, 1},
-    {0, 0, 0, 0, 0, 0, 0, 0}};
-
-// 人類器材 2：跑步機 TREADMILL (8x8)
-const uint8_t TREADMILL_PIXEL_8[8][8] = {
-    {0, 0, 1, 1, 0, 0, 0, 0},
-    {0, 0, 1, 3, 0, 0, 0, 0},
-    {0, 0, 1, 2, 0, 0, 0, 0},
-    {0, 0, 1, 2, 1, 0, 0, 0},
-    {0, 1, 1, 2, 2, 1, 1, 0},
-    {1, 2, 2, 2, 2, 2, 2, 1},
-    {1, 1, 1, 1, 1, 1, 1, 1},
-    {0, 1, 0, 0, 0, 0, 1, 0}};
+static NimBLEAdvertising *pAdvertising = nullptr;
+static NimBLEScan *pBLEScan = nullptr;
 
 // ==========================================
-// 4. C++ 函式原型宣告
+// 3. 函式原型宣告
 // ==========================================
-void saveWiFiCreds();
-void loadWiFiCreds();
-void scanNearbyWiFi();
-bool connectAndSyncNTP(uint32_t timeoutMs);
-void initWiFiAndNTP(uint32_t timeoutMs);
-void checkPeriodicNTPSync(unsigned long now);
+void applyUnixEpochUTC8(uint32_t epochSec);
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now);
 void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p);
 void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data);
@@ -347,210 +215,62 @@ void initAnalogHandsOnLVUI();
 void updateAnalogClockLVUI(int hh, int mm, int ss);
 void initSquareLineUI();
 void updateSquareLineClockUI(int hh, int mm, int ss, int day, const char *petName, int hunger, int happy);
+void markMainScreenDirty();
+void renderPetOnSquareLineScreen();
+const char *getItemName(int itemId);
+int getItemCost(int itemId);
+bool hasItemInBag(int itemId);
+bool addItemToBag(int itemId);
+int countBagItems();
+const char *getFoodName(int foodId);
+int getFoodCost(int foodId);
+int getFoodHungerGain(int foodId);
+int getFoodHappyGain(int foodId);
+void startPlayOrWorkout(int itemId);
 void savePet();
 void loadPet();
 void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
-void OnDataRecv(const uint8_t *mac_addr, const uint8_t *incomingData, int len);
-void initESPNow();
-void broadcastMyPet();
-void drawPixelPet16(int cx, int cy, const uint8_t sprite[16][16], int scale,
-                    uint16_t mainCol, uint16_t accentCol, uint16_t eyeHiCol);
-void drawPixelSprite8(int cx, int cy, const uint8_t sprite[8][8], int scale,
-                      uint16_t mainCol, uint16_t accentCol);
-void drawEatingFoodAnimation(int cx, int cy, int frame);
-void drawPetCharacter(int cx, int cy, int type, String state, int frame);
-void drawProgressBar(int x, int y, int w, int h, int val, uint16_t color, String label);
+void updateBLEAdvertisingPayload();
+void initBLE();
+void scanNearbyBLEFriends();
 void drawPageDots(int activeIdx, int yPos);
 void renderActionsPage();
-void renderFeedSelectPage();
-void renderItemSelectPage();
 void renderSettingsPage();
 void renderUI();
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress);
 void handleTouch();
 
 // ==========================================
-// 5. Wi-Fi 掃描、密碼儲存與 UTC+8 NTP
+// 4. NimBLE 連線、對時與串門子邏輯
 // ==========================================
-void saveWiFiCreds()
+void applyUnixEpochUTC8(uint32_t epochSec)
 {
-  prefs.begin("wifi_cfg", false);
-  prefs.putString("ssid", wifiSsid);
-  prefs.putString("pass", wifiPassword);
-  prefs.end();
-}
-
-void loadWiFiCreds()
-{
-  prefs.begin("wifi_cfg", true);
-  String s = prefs.getString("ssid", "");
-  String p = prefs.getString("pass", "");
-  prefs.end();
-
-  strncpy(wifiSsid, s.c_str(), sizeof(wifiSsid) - 1);
-  wifiSsid[sizeof(wifiSsid) - 1] = '\0';
-
-  strncpy(wifiPassword, p.c_str(), sizeof(wifiPassword) - 1);
-  wifiPassword[sizeof(wifiPassword) - 1] = '\0';
-
-  if (strlen(wifiSsid) > 0)
-  {
-    wifiStatusMsg = "SAVED";
-  }
-  else
-  {
-    wifiStatusMsg = "NOT SET";
-  }
-}
-
-void scanNearbyWiFi()
-{
-  wifiStatusMsg = "SCANNING...";
-  renderUI();
-
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect(false);
-  delay(80);
-
-  int n = WiFi.scanNetworks(/*async=*/false, /*show_hidden=*/false);
-  scannedCount = 0;
-  selectedSsidIdx = -1;
-
-  for (int i = 0; i < n && scannedCount < MAX_SCAN_ITEMS; i++)
-  {
-    String foundSsid = WiFi.SSID(i);
-    if (foundSsid.length() == 0)
-      continue;
-
-    bool duplicate = false;
-    for (int j = 0; j < scannedCount; j++)
-    {
-      if (scannedSSIDs[j] == foundSsid)
-      {
-        duplicate = true;
-        break;
-      }
-    }
-    if (duplicate)
-      continue;
-
-    scannedSSIDs[scannedCount] = foundSsid;
-    scannedRSSIs[scannedCount] = WiFi.RSSI(i);
-    if (foundSsid == String(wifiSsid))
-    {
-      selectedSsidIdx = scannedCount;
-    }
-    scannedCount++;
-  }
-
-  WiFi.scanDelete();
-
-  if (scannedCount > 0 && selectedSsidIdx < 0)
-  {
-    selectedSsidIdx = 0;
-    strncpy(wifiSsid, scannedSSIDs[0].c_str(), sizeof(wifiSsid) - 1);
-    wifiSsid[sizeof(wifiSsid) - 1] = '\0';
-  }
-
-  wifiStatusMsg = (scannedCount > 0) ? "SELECT SSID" : "NO AP FOUND";
-}
-
-bool connectAndSyncNTP(uint32_t timeoutMs)
-{
-  lastNtpSyncAttempt = millis();
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-
-  if (strlen(wifiSsid) == 0)
-  {
-    wifiStatusMsg = "NO SSID";
-    return false;
-  }
-
-  wifiStatusMsg = "CONNECTING...";
-  renderUI();
-
-  WiFi.disconnect(false);
-  delay(80);
-  WiFi.begin(wifiSsid, wifiPassword);
-
-  uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs)
-  {
-    delay(200);
-  }
-
-  configTime(GMT_OFFSET_SEC, DAYLIGHT_SEC, NTP_SERVER_1, NTP_SERVER_2);
-
-  if (WiFi.status() == WL_CONNECTED)
-  {
-    saveWiFiCreds();
-    struct tm timeinfo;
-    uint32_t ntpStart = millis();
-    while (!getLocalTime(&timeinfo, 200) && (millis() - ntpStart) < 3000)
-    {
-      delay(100);
-    }
-    if (getLocalTime(&timeinfo, 50) && timeinfo.tm_year > (2020 - 1900))
-    {
-      wifiStatusMsg = "NTP OK (UTC+8)";
-    }
-    else
-    {
-      wifiStatusMsg = "WIFI OK";
-    }
-    return true;
-  }
-
-  wifiStatusMsg = "CONN FAILED";
-  return false;
-}
-
-void initWiFiAndNTP(uint32_t timeoutMs)
-{
-  loadWiFiCreds();
-  if (strlen(wifiSsid) > 0)
-  {
-    connectAndSyncNTP(timeoutMs);
-  }
-  else
-  {
-    configTime(GMT_OFFSET_SEC, DAYLIGHT_SEC, NTP_SERVER_1, NTP_SERVER_2);
-  }
-}
-
-void checkPeriodicNTPSync(unsigned long now)
-{
-  if (now - lastNtpSyncAttempt < NTP_RESYNC_INTERVAL_MS)
+  if (epochSec < 1700000000UL)
     return;
-  if (strlen(wifiSsid) == 0)
-    return;
-
-  struct tm timeinfo;
-  bool hasValidTime = getLocalTime(&timeinfo, 5) && (timeinfo.tm_year > (2020 - 1900));
-  if (WiFi.status() != WL_CONNECTED || !hasValidTime)
-  {
-    connectAndSyncNTP(4000);
-  }
-  else
-  {
-    lastNtpSyncAttempt = now;
-    configTime(GMT_OFFSET_SEC, DAYLIGHT_SEC, NTP_SERVER_1, NTP_SERVER_2);
-  }
+  struct timeval tv;
+  tv.tv_sec = (time_t)(epochSec + TZ_OFFSET_SEC);
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+  bleTimeSynced = true;
+  bleStatusMsg = "TIME SYNCED";
 }
 
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now)
 {
-  struct tm timeinfo;
-  if (getLocalTime(&timeinfo, 5) && timeinfo.tm_year > (2020 - 1900))
+  if (bleTimeSynced)
   {
-    hh = timeinfo.tm_hour;
-    mm = timeinfo.tm_min;
-    ss = timeinfo.tm_sec;
-    day = timeinfo.tm_mday;
-    return true;
+    time_t tNow = time(nullptr);
+    struct tm timeinfo;
+    if (localtime_r(&tNow, &timeinfo) != nullptr && timeinfo.tm_year > (2020 - 1900))
+    {
+      hh = timeinfo.tm_hour;
+      mm = timeinfo.tm_min;
+      ss = timeinfo.tm_sec;
+      day = timeinfo.tm_mday;
+      return true;
+    }
   }
 
   unsigned long totalSec = now / 1000;
@@ -561,8 +281,163 @@ bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now
   return false;
 }
 
+class WatchServerCallbacks : public NimBLEServerCallbacks
+{
+  void onConnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo) override
+  {
+    (void)pServer;
+    (void)connInfo;
+    bleConnected = true;
+    bleStatusMsg = "CONNECTED";
+  }
+
+  void onDisconnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo, int reason) override
+  {
+    (void)pServer;
+    (void)connInfo;
+    (void)reason;
+    bleConnected = false;
+    bleStatusMsg = bleTimeSynced ? "TIME SYNCED" : "ADVERTISING";
+    if (pAdvertising != nullptr)
+    {
+      pAdvertising->start();
+    }
+  }
+};
+
+class TimeWriteCallbacks : public NimBLECharacteristicCallbacks
+{
+  void onWrite(NimBLECharacteristic *pCharacteristic, NimBLEConnInfo &connInfo) override
+  {
+    (void)connInfo;
+    std::string val = std::string(pCharacteristic->getValue());
+    if (val.empty())
+      return;
+
+    uint32_t epoch = 0;
+    if (val.size() >= 10 && isdigit((unsigned char)val[0]))
+    {
+      String s = String(val.c_str()).substring(0, 10);
+      epoch = (uint32_t)strtoul(s.c_str(), nullptr, 10);
+    }
+    else if (val.size() >= 4)
+    {
+      memcpy(&epoch, val.data(), sizeof(uint32_t));
+    }
+
+    if (epoch > 0)
+    {
+      applyUnixEpochUTC8(epoch);
+    }
+  }
+};
+
+class FriendScanCallbacks : public NimBLEScanCallbacks
+{
+  void onResult(const NimBLEAdvertisedDevice *advertisedDevice) override
+  {
+    if (advertisedDevice == nullptr || !advertisedDevice->haveManufacturerData())
+      return;
+    std::string mfg = advertisedDevice->getManufacturerData();
+    if (mfg.size() < 2 + sizeof(PetBeaconPayload))
+      return;
+
+    uint16_t mfgId = (uint8_t)mfg[0] | ((uint16_t)(uint8_t)mfg[1] << 8);
+    if (mfgId != PET_MFG_ID)
+      return;
+
+    PetBeaconPayload payload;
+    memcpy(&payload, mfg.data() + 2, sizeof(PetBeaconPayload));
+
+    if (String(payload.name) == String(myPet.name) && payload.type == myPet.type)
+    {
+      return;
+    }
+
+    friendPet.initialized = true;
+    friendPet.type = payload.type;
+    friendPet.stage = constrain((int)payload.stage, 0, MAX_STAGE);
+    friendPet.hunger = payload.hunger;
+    friendPet.happiness = payload.happiness;
+    strncpy(friendPet.name, payload.name, sizeof(friendPet.name) - 1);
+    friendPet.name[sizeof(friendPet.name) - 1] = '\0';
+
+    friendFound = true;
+    lastFriendSeen = millis();
+  }
+};
+
+void updateBLEAdvertisingPayload()
+{
+  if (pAdvertising == nullptr)
+    return;
+
+  PetBeaconPayload payload = {};
+  payload.type = (uint8_t)myPet.type;
+  payload.stage = (uint8_t)constrain(myPet.stage, 0, MAX_STAGE);
+  payload.hunger = (uint8_t)constrain(myPet.hunger, 0, 100);
+  payload.happiness = (uint8_t)constrain(myPet.happiness, 0, 100);
+  strncpy(payload.name, myPet.name, sizeof(payload.name) - 1);
+
+  std::string mfgData;
+  mfgData.push_back((char)(PET_MFG_ID & 0xFF));
+  mfgData.push_back((char)((PET_MFG_ID >> 8) & 0xFF));
+  mfgData.append((const char *)&payload, sizeof(PetBeaconPayload));
+
+  NimBLEAdvertisementData advData;
+  advData.setManufacturerData(mfgData);
+
+  NimBLEAdvertisementData scanRespData;
+  scanRespData.setName(BLE_DEVICE_NAME);
+
+  pAdvertising->setAdvertisementData(advData);
+  pAdvertising->setScanResponseData(scanRespData);
+}
+
+void initBLE()
+{
+  NimBLEDevice::init(BLE_DEVICE_NAME);
+  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+  NimBLEServer *pServer = NimBLEDevice::createServer();
+  pServer->setCallbacks(new WatchServerCallbacks());
+
+  NimBLEService *pService = pServer->createService(TIME_SERVICE_UUID);
+  NimBLECharacteristic *pTimeChar = pService->createCharacteristic(
+      TIME_CHAR_UUID,
+      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  pTimeChar->setCallbacks(new TimeWriteCallbacks());
+
+  pAdvertising = NimBLEDevice::getAdvertising();
+  pAdvertising->enableScanResponse(true);
+  updateBLEAdvertisingPayload();
+  pAdvertising->start();
+
+  pBLEScan = NimBLEDevice::getScan();
+  pBLEScan->setScanCallbacks(new FriendScanCallbacks(), false);
+  pBLEScan->setActiveScan(true);
+  pBLEScan->setInterval(100);
+  pBLEScan->setWindow(80);
+
+  bleStatusMsg = "ADVERTISING";
+  lastBleAdvUpdate = millis();
+}
+
+void scanNearbyBLEFriends()
+{
+  if (pBLEScan == nullptr || bleScanBusy)
+    return;
+  bleScanBusy = true;
+  if (pAdvertising != nullptr)
+    pAdvertising->stop();
+  pBLEScan->start(1000, /*isContinue=*/false);
+  pBLEScan->clearResults();
+  if (pAdvertising != nullptr)
+    pAdvertising->start();
+  bleScanBusy = false;
+}
+
 // ==========================================
-// 6. LVGL 8.x 驅動與指針錶邏輯
+// 5. LVGL 8.x 驅動、錶面與 STATE_MAIN Pixel Art 合成
 // ==========================================
 static const uint16_t LV_BUF_PIXELS = 240 * 40;
 static lv_color_t lv_buf_1[LV_BUF_PIXELS];
@@ -582,17 +457,8 @@ void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color
 
 void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data)
 {
-  uint16_t tx, ty;
-  if (currentState == STATE_LV_UI && !isSleeping && tft.getTouch(&tx, &ty))
-  {
-    data->state = LV_INDEV_STATE_PR;
-    data->point.x = tx;
-    data->point.y = ty;
-  }
-  else
-  {
-    data->state = LV_INDEV_STATE_REL;
-  }
+  (void)indev_driver;
+  data->state = LV_INDEV_STATE_REL;
 }
 
 void pumpLVGLTicks()
@@ -610,7 +476,7 @@ void pumpLVGLTicks()
 
 static void setHandPoints(lv_point_t pts[2], int cx, int cy, int length, float angleDeg)
 {
-  float rad = angleDeg * 0.01745329f; // 0 deg = 12 點鐘方向
+  float rad = angleDeg * 0.01745329f;
   pts[0].x = cx;
   pts[0].y = cy;
   pts[1].x = cx + (int)(sinf(rad) * length);
@@ -619,14 +485,11 @@ static void setHandPoints(lv_point_t pts[2], int cx, int cy, int length, float a
 
 void initAnalogHandsOnLVUI()
 {
-  lv_obj_t *parent = lv_scr_act();
+  lv_obj_t *parent = (ui_WatchScreen != nullptr) ? ui_WatchScreen : lv_scr_act();
   if (parent == nullptr)
     return;
 
-  // 若 ui.h 有 ui_LblTime，隱藏原本文字改由指針呈現
-  // if (ui_LblTime != nullptr) {
-  //   lv_obj_add_flag(ui_LblTime, LV_OBJ_FLAG_HIDDEN);
-  // }
+  lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
   const int cx = 120;
   const int cy = 140;
@@ -692,6 +555,65 @@ void updateAnalogClockLVUI(int hh, int mm, int ss)
   }
 }
 
+void markMainScreenDirty()
+{
+  mainScreenDirty = true;
+}
+
+void renderPetOnSquareLineScreen()
+{
+  pumpLVGLTicks();
+
+  bool stateChanged =
+      mainScreenDirty ||
+      (animFrame != lastRenderedAnimFrame) ||
+      (currentAction != lastRenderedAction) ||
+      (myPet.hunger != lastRenderedHunger) ||
+      (myPet.happiness != lastRenderedHappy) ||
+      (myPet.coins != lastRenderedCoins) ||
+      (myPet.stage != lastRenderedStage);
+
+  if (!stateChanged)
+  {
+    return;
+  }
+
+  // 1. 先在 canvas 畫出完整的 240x280 Pixel Art 背景陣列
+  canvas.pushImage(0, 0, 240, 280, pixelArtBg240x280);
+
+  // 2. 在同一張 canvas 上疊加狀態資訊與動物角色
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(20, 12);
+  canvas.printf("%s $%d", myPet.name, myPet.coins);
+
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(20, 36);
+  canvas.printf("LV:%s  H:%d%%  HP:%d%%",
+                getStageLabel(myPet.type, myPet.stage), myPet.hunger, myPet.happiness);
+
+  drawPetCharacter(120, 152, myPet.type, currentAction, animFrame);
+
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(18, 224);
+  canvas.print("-> CLOCK");
+  canvas.setCursor(154, 224);
+  canvas.print("MENU <-");
+
+  // 3. 整張合成畫面只呼叫一次 pushSprite 送到螢幕
+  canvas.pushSprite(0, 0);
+
+  mainScreenDirty = false;
+  lastRenderedAnimFrame = animFrame;
+  lastRenderedAction = currentAction;
+  lastRenderedHunger = myPet.hunger;
+  lastRenderedHappy = myPet.happiness;
+  lastRenderedCoins = myPet.coins;
+  lastRenderedStage = myPet.stage;
+}
+
 void initSquareLineUI()
 {
   lv_init();
@@ -732,35 +654,189 @@ void updateSquareLineClockUI(int hh, int mm, int ss, int day, const char *petNam
     snprintf(dayBuf, sizeof(dayBuf), "--");
   }
 
+  if (ui_LblDate != nullptr)
+  {
+    lv_label_set_text(ui_LblDate, dayBuf);
+  }
+
   (void)hh;
   (void)mm;
   (void)petName;
   (void)hunger;
   (void)happy;
 
-  // 若 ui.h 中名稱為 ui_LblDate，取消下方註解即可顯示 DD 日期
-  // if (ui_LblDate != nullptr) {
-  //   lv_label_set_text(ui_LblDate, dayBuf);
-  // }
-  (void)dayBuf;
-
   updateAnalogClockLVUI(hh, mm, ss);
 }
 
 // ==========================================
-// 7. 存檔、重置、休眠與 ESP-NOW
+// 6. 永久道具、可重複食物、存檔、重置與休眠
 // ==========================================
+const char *getItemName(int itemId)
+{
+  switch (itemId)
+  {
+  case 1:
+    return "BELL";
+  case 2:
+    return "BALL";
+  case 3:
+    return "DUMBELL";
+  case 4:
+    return "TREADMILL";
+  default:
+    return "NONE";
+  }
+}
+
+int getItemCost(int itemId)
+{
+  switch (itemId)
+  {
+  case 1:
+    return 300;
+  case 2:
+    return 500;
+  case 3:
+    return 600;
+  case 4:
+    return 1200;
+  default:
+    return 0;
+  }
+}
+
+bool hasItemInBag(int itemId)
+{
+  for (int i = 0; i < MAX_BAG_ITEMS; i++)
+  {
+    if (myPet.bagItems[i] == itemId)
+      return true;
+  }
+  return false;
+}
+
+bool addItemToBag(int itemId)
+{
+  if (hasItemInBag(itemId))
+    return false;
+  for (int i = 0; i < MAX_BAG_ITEMS; i++)
+  {
+    if (myPet.bagItems[i] == 0)
+    {
+      myPet.bagItems[i] = itemId;
+      return true;
+    }
+  }
+  return false;
+}
+
+int countBagItems()
+{
+  int cnt = 0;
+  for (int i = 0; i < MAX_BAG_ITEMS; i++)
+  {
+    if (myPet.bagItems[i] > 0)
+      cnt++;
+  }
+  return cnt;
+}
+
+const char *getFoodName(int foodId)
+{
+  switch (foodId)
+  {
+  case 0:
+    return "CAN";
+  case 1:
+    return "TREATS";
+  case 2:
+    return "PROTEIN";
+  case 3:
+    return "STEAK";
+  default:
+    return "FOOD";
+  }
+}
+
+int getFoodCost(int foodId)
+{
+  switch (foodId)
+  {
+  case 0:
+    return 120;
+  case 1:
+    return 200;
+  case 2:
+    return 180;
+  case 3:
+    return 320;
+  default:
+    return 100;
+  }
+}
+
+int getFoodHungerGain(int foodId)
+{
+  switch (foodId)
+  {
+  case 0:
+    return 20;
+  case 1:
+    return 25;
+  case 2:
+    return 18;
+  case 3:
+    return 35;
+  default:
+    return 15;
+  }
+}
+
+int getFoodHappyGain(int foodId)
+{
+  switch (foodId)
+  {
+  case 0:
+    return 5;
+  case 1:
+    return 12;
+  case 2:
+    return 8;
+  case 3:
+    return 15;
+  default:
+    return 0;
+  }
+}
+
+void startPlayOrWorkout(int itemId)
+{
+  activePlayItem = itemId;
+  myPet.happiness = min(100, myPet.happiness + (itemId > 0 ? 20 : 15));
+  myPet.hunger = max(0, myPet.hunger - (itemId > 0 ? 8 : 5));
+  currentAction = "PLAY";
+  actionEndTime = millis() + 2600;
+  lastAnimTime = millis();
+  animFrame = 0;
+  savePet();
+  markMainScreenDirty();
+  currentState = STATE_MAIN;
+}
+
 void savePet()
 {
   prefs.begin("tamagotchi", false);
   prefs.putBool("init", true);
   prefs.putInt("type", myPet.type);
+  prefs.putInt("stage", myPet.stage);
   prefs.putString("name", myPet.name);
   prefs.putInt("hunger", myPet.hunger);
   prefs.putInt("happy", myPet.happiness);
   prefs.putInt("coins", myPet.coins);
-  prefs.putInt("item", myPet.ownedItem);
+  prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
+  prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
+  updateBLEAdvertisingPayload();
 }
 
 void loadPet()
@@ -770,12 +846,26 @@ void loadPet()
   if (myPet.initialized)
   {
     myPet.type = prefs.getInt("type", 0);
+    myPet.stage = constrain(prefs.getInt("stage", 0), 0, MAX_STAGE);
     String n = prefs.getString("name", "MOCHI");
     strncpy(myPet.name, n.c_str(), sizeof(myPet.name));
     myPet.hunger = prefs.getInt("hunger", 80);
     myPet.happiness = prefs.getInt("happy", 80);
     myPet.coins = prefs.getInt("coins", 2000);
-    myPet.ownedItem = prefs.getInt("item", 0);
+
+    memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
+    if (prefs.isKey("bag"))
+    {
+      prefs.getBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
+    }
+
+    memset(myPet.foodQty, 0, sizeof(myPet.foodQty));
+    if (prefs.isKey("foods"))
+    {
+      prefs.getBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
+    }
+
+    markMainScreenDirty();
     currentState = STATE_MAIN;
   }
   prefs.end();
@@ -789,20 +879,25 @@ void resetPetData()
 
   myPet.initialized = false;
   myPet.type = 0;
+  myPet.stage = 0;
   memset(myPet.name, 0, sizeof(myPet.name));
   strcpy(myPet.name, "MOCHI");
   myPet.hunger = 80;
   myPet.happiness = 80;
   myPet.coins = 2000;
-  myPet.ownedItem = 0;
+  memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
+  memset(myPet.foodQty, 0, sizeof(myPet.foodQty));
 
+  activePlayItem = 0;
+  lastBoughtSlotIdx = -1;
+  elapsedStageMs = 0;
   currentAction = "IDLE";
   animFrame = 0;
   petDistance = 0;
   nameCharIdx = 0;
   confirmResetPet = false;
-  editingPassword = false;
 
+  updateBLEAdvertisingPayload();
   currentState = STATE_SELECT;
 }
 
@@ -810,9 +905,10 @@ void enterSleepMode()
 {
   if (isSleeping)
     return;
+  activePlayItem = 0;
+  lastBoughtSlotIdx = -1;
   savePet();
   isSleeping = true;
-  editingPassword = false;
   confirmResetPet = false;
   currentAction = "IDLE";
   tft.setBrightness(0);
@@ -826,201 +922,16 @@ void wakeUpFromSleep()
     return;
   isSleeping = false;
   lastActivityTime = millis();
+  lastStageCheckTime = millis();
   wakeIgnoreTouchUntil = millis() + 350;
   tft.setBrightness(200);
   lastLvTickTime = millis();
-}
-
-uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-
-void OnDataRecv(const uint8_t *mac_addr, const uint8_t *incomingData, int len)
-{
-  if (len == sizeof(PetData))
-  {
-    memcpy(&friendPet, incomingData, sizeof(PetData));
-    friendFound = true;
-    lastFriendSeen = millis();
-  }
-}
-
-void initESPNow()
-{
-  WiFi.mode(WIFI_STA);
-  if (esp_now_init() != ESP_OK)
-    return;
-  esp_now_register_recv_cb(OnDataRecv);
-
-  esp_now_peer_info_t peerInfo = {};
-  memcpy(peerInfo.peer_addr, broadcastAddress, 6);
-  peerInfo.channel = 0;
-  peerInfo.encrypt = false;
-  esp_now_add_peer(&peerInfo);
-}
-
-void broadcastMyPet()
-{
-  esp_now_send(broadcastAddress, (uint8_t *)&myPet, sizeof(PetData));
+  markMainScreenDirty();
 }
 
 // ==========================================
-// 8. Pixel 公仔繪製與各頁面渲染
+// 7. 畫面渲染
 // ==========================================
-void drawPixelPet16(int cx, int cy, const uint8_t sprite[16][16], int scale,
-                    uint16_t mainCol, uint16_t accentCol, uint16_t eyeHiCol)
-{
-  int startX = cx - (16 * scale) / 2;
-  int startY = cy - (16 * scale) / 2;
-
-  for (int y = 0; y < 16; y++)
-  {
-    for (int x = 0; x < 16; x++)
-    {
-      uint8_t px = sprite[y][x];
-      if (px == 0)
-        continue;
-
-      uint16_t col = TFT_BLACK;
-      if (px == 2)
-        col = mainCol;
-      else if (px == 3)
-        col = accentCol;
-      else if (px == 4)
-        col = eyeHiCol;
-
-      canvas.fillRect(startX + x * scale, startY + y * scale, scale, scale, col);
-    }
-  }
-}
-
-void drawPixelSprite8(int cx, int cy, const uint8_t sprite[8][8], int scale,
-                      uint16_t mainCol, uint16_t accentCol)
-{
-  int startX = cx - (8 * scale) / 2;
-  int startY = cy - (8 * scale) / 2;
-
-  for (int y = 0; y < 8; y++)
-  {
-    for (int x = 0; x < 8; x++)
-    {
-      uint8_t px = sprite[y][x];
-      if (px == 0)
-        continue;
-
-      uint16_t col = TFT_BLACK;
-      if (px == 2)
-        col = mainCol;
-      else if (px == 3)
-        col = accentCol;
-
-      canvas.fillRect(startX + x * scale, startY + y * scale, scale, scale, col);
-    }
-  }
-}
-
-void drawEatingFoodAnimation(int cx, int cy, int frame)
-{
-  int step = frame % 4;
-  int foodX = cx + 40 - (step * 5);
-  int foodY = cy + 6 + ((step % 2 == 0) ? -4 : 4);
-
-  if (step < 3)
-  {
-    if (selectedFoodType == 0)
-    {
-      drawPixelSprite8(foodX, foodY, BONE_PIXEL_8, 3,
-                       TFT_WHITE, tft.color565(200, 205, 215));
-    }
-    else if (selectedFoodType == 1)
-    {
-      drawPixelSprite8(foodX, foodY, FISH_PIXEL_8, 3,
-                       tft.color565(120, 195, 235), TFT_YELLOW);
-    }
-    else
-    {
-      drawPixelSprite8(foodX, foodY, MEAT_PIXEL_8, 3,
-                       tft.color565(215, 85, 75), TFT_PINK);
-    }
-  }
-  else
-  {
-    canvas.fillRect(cx + 28, cy - 10, 6, 6, TFT_YELLOW);
-    canvas.fillRect(cx + 38, cy + 4, 6, 6, TFT_ORANGE);
-  }
-}
-
-void drawPetCharacter(int cx, int cy, int type, String state, int frame)
-{
-  int bounce = (frame % 2 == 0) ? 0 : -4;
-  if (state == "PLAY")
-    bounce = (frame % 2 == 0) ? -10 : 3;
-  if (state == "EAT")
-    bounce = (frame % 2 == 0) ? -3 : 2;
-  cy += bounce;
-
-  const int scale = 4; // 16x16 * 4 = 64x64 像素
-
-  if (type == 1)
-  {
-    drawPixelPet16(cx, cy, DOG_PIXEL_16, scale,
-                   TFT_WHITE, tft.color565(200, 205, 215), TFT_WHITE);
-  }
-  else if (type == 2)
-  {
-    drawPixelPet16(cx, cy, LIFTER_PIXEL_16, scale,
-                   tft.color565(245, 196, 168), tft.color565(185, 45, 55), TFT_WHITE);
-  }
-  else
-  {
-    drawPixelPet16(cx, cy, CAT_PIXEL_16, scale,
-                   tft.color565(155, 102, 58), tft.color565(225, 165, 130), TFT_YELLOW);
-  }
-
-  if (myPet.ownedItem > 0 && state != "EAT")
-  {
-    int itemX = cx + 42;
-    int itemY = cy + 12 + ((frame % 2 == 0) ? 0 : -2);
-    if (myPet.ownedItem == 1)
-    {
-      drawPixelSprite8(itemX, itemY, BELL_PIXEL_8, 3, TFT_GOLD, TFT_YELLOW);
-    }
-    else if (myPet.ownedItem == 2)
-    {
-      drawPixelSprite8(itemX, itemY, BALL_PIXEL_8, 3, TFT_CYAN, TFT_WHITE);
-    }
-    else if (myPet.ownedItem == 3)
-    {
-      drawPixelSprite8(itemX, itemY, DUMBELL_PIXEL_8, 3, TFT_SILVER, TFT_RED);
-    }
-    else if (myPet.ownedItem == 4)
-    {
-      drawPixelSprite8(itemX, itemY, TREADMILL_PIXEL_8, 3, TFT_LIGHTGREY, TFT_CYAN);
-    }
-  }
-
-  if (state == "EAT")
-  {
-    drawEatingFoodAnimation(cx, cy, frame);
-  }
-
-  if (state == "PET")
-  {
-    canvas.fillRect(cx - 36, cy - 36 - (frame * 3), 8, 8, TFT_RED);
-    canvas.fillRect(cx + 28, cy - 32 - (frame * 3), 8, 8, TFT_RED);
-  }
-}
-
-void drawProgressBar(int x, int y, int w, int h, int val, uint16_t color, String label)
-{
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setTextSize(1);
-  canvas.setCursor(x, y - 11);
-  canvas.print(label);
-  canvas.drawRoundRect(x, y, w, h, 4, TFT_WHITE);
-  int fillW = map(constrain(val, 0, 100), 0, 100, 0, w - 4);
-  if (fillW > 0)
-    canvas.fillRoundRect(x + 2, y + 2, fillW, h - 4, 2, color);
-}
-
 void drawPageDots(int activeIdx, int yPos)
 {
   int xs[3] = {104, 120, 136};
@@ -1041,17 +952,17 @@ void renderActionsPage()
 
   canvas.setTextColor(TFT_LIGHTGREY);
   canvas.setTextSize(1);
-  canvas.setCursor(22, 34);
-  canvas.printf("%s H:%d%% <3:%d%% $%d", myPet.name, myPet.hunger, myPet.happiness, myPet.coins);
+  canvas.setCursor(16, 34);
+  canvas.printf("%s [%s] H:%d%% <3:%d%%",
+                myPet.name, getStageLabel(myPet.type, myPet.stage),
+                myPet.hunger, myPet.happiness);
 
-  // 1. FEED
   canvas.fillRoundRect(25, 48, 190, 36, 10, tft.color565(210, 110, 40));
   canvas.setTextColor(TFT_WHITE);
   canvas.setTextSize(2);
   canvas.setCursor(92, 58);
   canvas.print("FEED");
 
-  // 2. PLAY（選了舉重角色 type == 2 時顯示 WORKOUT）
   canvas.fillRoundRect(25, 90, 190, 36, 10, tft.color565(60, 150, 90));
   if (myPet.type == 2)
   {
@@ -1064,12 +975,10 @@ void renderActionsPage()
     canvas.print("PLAY");
   }
 
-  // 3. ITEM
   canvas.fillRoundRect(25, 132, 190, 36, 10, tft.color565(155, 95, 195));
   canvas.setCursor(92, 142);
   canvas.print("ITEM");
 
-  // 4. VISIT
   canvas.fillRoundRect(25, 174, 190, 36, 10, tft.color565(60, 110, 200));
   canvas.setCursor(86, 184);
   canvas.print("VISIT");
@@ -1084,222 +993,55 @@ void renderActionsPage()
   drawPageDots(2, 252);
 }
 
-void renderFeedSelectPage()
-{
-  canvas.fillScreen(tft.color565(28, 30, 40));
-
-  canvas.setTextColor(TFT_ORANGE);
-  canvas.setTextSize(2);
-  canvas.setCursor(44, 16);
-  canvas.print("CHOOSE FOOD");
-
-  canvas.setTextSize(1);
-  canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setCursor(54, 42);
-  canvas.printf("HUNGER: %d%%  HEART: %d%%", myPet.hunger, myPet.happiness);
-
-  // BONE
-  canvas.fillRoundRect(25, 62, 190, 42, 10, tft.color565(95, 95, 110));
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setTextSize(2);
-  canvas.setCursor(42, 75);
-  canvas.print("BONE");
-  canvas.setTextSize(1);
-  canvas.setCursor(145, 79);
-  canvas.print("+15 HUNGER");
-
-  // FISH
-  canvas.fillRoundRect(25, 112, 190, 42, 10, tft.color565(45, 110, 155));
-  canvas.setTextSize(2);
-  canvas.setCursor(42, 125);
-  canvas.print("FISH");
-  canvas.setTextSize(1);
-  canvas.setCursor(132, 129);
-  canvas.print("+20 H / +5 <3");
-
-  // MEAT
-  canvas.fillRoundRect(25, 162, 190, 42, 10, tft.color565(165, 70, 65));
-  canvas.setTextSize(2);
-  canvas.setCursor(42, 175);
-  canvas.print("MEAT");
-  canvas.setTextSize(1);
-  canvas.setCursor(132, 179);
-  canvas.print("+30 H / +10 <3");
-
-  // BACK
-  canvas.fillRoundRect(65, 216, 110, 38, 10, tft.color565(70, 75, 90));
-  canvas.setTextSize(2);
-  canvas.setCursor(92, 227);
-  canvas.print("BACK");
-}
-
-void renderItemSelectPage()
-{
-  canvas.fillScreen(tft.color565(28, 26, 40));
-
-  bool isHuman = (myPet.type == 2);
-
-  canvas.setTextColor(TFT_MAGENTA);
-  canvas.setTextSize(2);
-  canvas.setCursor(isHuman ? 44 : 40, 14);
-  canvas.print(isHuman ? "GYM ITEMS" : "TOY ITEMS");
-
-  canvas.setTextSize(1);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(24, 40);
-  canvas.printf("COINS: $%d   OWNED: %d", myPet.coins, myPet.ownedItem);
-
-  const char *item1Name = isHuman ? "DUMBELL" : "BELL";
-  const char *item1Cost = isHuman ? "$600" : "$300";
-  const char *item2Name = isHuman ? "TREADMILL" : "BALL";
-  const char *item2Cost = isHuman ? "$1200" : "$500";
-
-  // 選項 1
-  canvas.fillRoundRect(20, 64, 200, 52, 10, tft.color565(65, 75, 105));
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setTextSize(2);
-  canvas.setCursor(32, 82);
-  canvas.print(item1Name);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(154, 82);
-  canvas.print(item1Cost);
-
-  // 選項 2
-  canvas.fillRoundRect(20, 126, 200, 52, 10, tft.color565(65, 95, 85));
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(32, 144);
-  canvas.print(item2Name);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(142, 144);
-  canvas.print(item2Cost);
-
-  // BACK
-  canvas.fillRoundRect(65, 204, 110, 40, 10, tft.color565(70, 75, 90));
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(92, 216);
-  canvas.print("BACK");
-}
-
 void renderSettingsPage()
 {
   canvas.fillScreen(tft.color565(22, 26, 36));
 
   canvas.setTextColor(TFT_CYAN);
   canvas.setTextSize(2);
-  canvas.setCursor(34, 8);
-  canvas.print("SETTINGS");
+  canvas.setCursor(44, 14);
+  canvas.print("BLE SETTINGS");
 
+  canvas.drawRoundRect(16, 48, 208, 76, 8, tft.color565(65, 75, 105));
   canvas.setTextSize(1);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(16, 28);
-  canvas.printf("STATUS: %s", wifiStatusMsg.c_str());
-
-  // DETECT WI-FI
-  canvas.fillRoundRect(16, 40, 120, 26, 6, tft.color565(45, 95, 165));
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setTextSize(1);
-  canvas.setCursor(26, 49);
-  canvas.print("DETECT WI-FI");
-
-  // CONNECT
-  canvas.fillRoundRect(144, 40, 80, 26, 6, tft.color565(45, 145, 85));
-  canvas.setCursor(160, 49);
-  canvas.print("CONNECT");
-
-  // SSID 清單
-  canvas.drawRoundRect(16, 72, 208, 60, 6, tft.color565(65, 75, 100));
-  if (scannedCount == 0)
-  {
-    canvas.setTextColor(TFT_LIGHTGREY);
-    canvas.setCursor(24, 96);
-    if (strlen(wifiSsid) > 0)
-    {
-      canvas.printf("SAVED: %s", wifiSsid);
-    }
-    else
-    {
-      canvas.print("Tap DETECT WI-FI to scan");
-    }
-  }
-  else
-  {
-    int showMax = min(scannedCount, 3);
-    for (int i = 0; i < showMax; i++)
-    {
-      int ry = 76 + i * 18;
-      bool active = (i == selectedSsidIdx);
-      if (active)
-      {
-        canvas.fillRoundRect(20, ry - 2, 200, 16, 4, tft.color565(55, 70, 105));
-      }
-      canvas.setTextColor(active ? TFT_YELLOW : TFT_WHITE);
-      canvas.setCursor(24, ry + 1);
-      String shortSsid = scannedSSIDs[i];
-      if (shortSsid.length() > 16)
-      {
-        shortSsid = shortSsid.substring(0, 15) + ".";
-      }
-      canvas.printf("%s %d", shortSsid.c_str(), scannedRSSIs[i]);
-    }
-  }
-
-  // 密碼列
-  uint16_t passBoxCol = editingPassword ? TFT_YELLOW : tft.color565(80, 90, 115);
-  canvas.drawRoundRect(16, 136, 208, 28, 6, passBoxCol);
   canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setCursor(22, 140);
-  canvas.print("PASS (TAP TO EDIT):");
+  canvas.setCursor(26, 58);
+  canvas.printf("DEVICE: %s", BLE_DEVICE_NAME);
 
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(26, 76);
+  canvas.printf("STATUS: %s", bleStatusMsg.c_str());
+
+  canvas.setTextColor(bleTimeSynced ? TFT_GREEN : TFT_ORANGE);
+  canvas.setCursor(26, 94);
+  canvas.print(bleTimeSynced ? "CLOCK: UTC+8 SYNCED" : "CLOCK: WRITE EPOCH VIA BLE");
+
+  canvas.fillRoundRect(16, 138, 208, 38, 8, tft.color565(45, 105, 175));
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(22, 152);
-  if (strlen(wifiPassword) == 0)
-  {
-    canvas.print("(empty)");
-  }
-  else
-  {
-    String shownPass = String(wifiPassword);
-    if (shownPass.length() > 22)
-    {
-      shownPass = shownPass.substring(shownPass.length() - 22);
-    }
-    canvas.print(shownPass);
-  }
+  canvas.setTextSize(2);
+  canvas.setCursor(38, 150);
+  canvas.print("RESTART BLE");
 
-  // 密碼字元編輯控制列
-  int btnY = 168;
-  int btnH = 26;
-  canvas.fillRoundRect(16, btnY, 50, btnH, 5, tft.color565(65, 75, 95));
-  canvas.setCursor(23, btnY + 9);
-  canvas.print("CHAR+");
-
-  canvas.fillRoundRect(70, btnY, 48, btnH, 5, tft.color565(65, 75, 95));
-  canvas.setCursor(80, btnY + 9);
-  canvas.print("NEXT");
-
-  canvas.fillRoundRect(122, btnY, 46, btnH, 5, tft.color565(135, 75, 45));
-  canvas.setCursor(135, btnY + 9);
-  canvas.print("DEL");
-
-  canvas.fillRoundRect(172, btnY, 52, btnH, 5, tft.color565(120, 45, 55));
-  canvas.setCursor(181, btnY + 9);
-  canvas.print("CLEAR");
-
-  // RESET PET 按鈕（二次確認）
   uint16_t resetCol = confirmResetPet ? TFT_RED : tft.color565(140, 45, 55);
-  canvas.fillRoundRect(16, 200, 208, 24, 6, resetCol);
+  canvas.fillRoundRect(16, 188, 208, 34, 8, resetCol);
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(confirmResetPet ? 64 : 82, 208);
+  canvas.setTextSize(1);
+  canvas.setCursor(confirmResetPet ? 64 : 84, 201);
   canvas.print(confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET");
 
-  // 底部返回提示
   canvas.setTextColor(tft.color565(150, 170, 200));
-  canvas.setCursor(16, 232);
+  canvas.setCursor(16, 236);
   canvas.print("-> SWIPE RIGHT BACK TO ACTIONS");
 }
 
 void renderUI()
 {
+  if (currentState == STATE_MAIN)
+  {
+    renderPetOnSquareLineScreen();
+    return;
+  }
+
   if (currentState == STATE_ACTIONS)
   {
     renderActionsPage();
@@ -1315,6 +1057,12 @@ void renderUI()
   if (currentState == STATE_ITEM_SELECT)
   {
     renderItemSelectPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+  if (currentState == STATE_PLAY_ITEM_SELECT)
+  {
+    renderPlayItemSelectPage();
     canvas.pushSprite(0, 0);
     return;
   }
@@ -1374,36 +1122,14 @@ void renderUI()
     canvas.setCursor(92, 216);
     canvas.print("DONE");
   }
-  else if (currentState == STATE_MAIN)
-  {
-    canvas.fillRoundRect(55, 12, 130, 26, 10, tft.color565(50, 55, 75));
-    canvas.setTextColor(TFT_WHITE);
-    canvas.setTextSize(2);
-    canvas.setCursor(72, 17);
-    canvas.print(myPet.name);
-
-    drawProgressBar(20, 55, 92, 12, myPet.hunger, TFT_ORANGE, "HUNGER");
-    drawProgressBar(128, 55, 92, 12, myPet.happiness, TFT_PINK, "HEART");
-
-    drawPetCharacter(110, 148, myPet.type, currentAction, animFrame);
-
-    canvas.setTextSize(1);
-    canvas.setTextColor(tft.color565(150, 160, 180));
-    canvas.setCursor(18, 224);
-    canvas.print("-> CLOCK");
-    canvas.setCursor(154, 224);
-    canvas.print("MENU <-");
-
-    drawPageDots(1, 252);
-  }
   else if (currentState == STATE_VISIT)
   {
     canvas.setTextColor(TFT_CYAN);
     canvas.setTextSize(2);
     canvas.setCursor(35, 20);
-    canvas.print("FRIEND PLAY!");
+    canvas.print("BLE PLAY!");
 
-    if (friendFound && (millis() - lastFriendSeen < 5000))
+    if (friendFound && (millis() - lastFriendSeen < 6000))
     {
       drawPetCharacter(68, 145, myPet.type, "PLAY", animFrame);
       drawPetCharacter(172, 145, friendPet.type, "PLAY", animFrame + 1);
@@ -1419,8 +1145,8 @@ void renderUI()
     {
       canvas.setTextSize(1);
       canvas.setTextColor(TFT_LIGHTGREY);
-      canvas.setCursor(48, 130);
-      canvas.print("Searching nearby friend...");
+      canvas.setCursor(42, 130);
+      canvas.print("Scanning nearby BLE pet...");
       drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
     }
 
@@ -1435,20 +1161,18 @@ void renderUI()
 }
 
 // ==========================================
-// 9. 觸控手勢與各頁面操作
+// 8. 觸控手勢與各頁面操作
 // ==========================================
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 {
   if (!isNewPress)
     return;
 
-  // 點擊 RESET PET 按鈕區（二次確認）
-  if (ty >= 200 && ty <= 224 && tx >= 16 && tx <= 224)
+  if (ty >= 188 && ty <= 222 && tx >= 16 && tx <= 224)
   {
     if (!confirmResetPet)
     {
       confirmResetPet = true;
-      editingPassword = false;
     }
     else
     {
@@ -1459,92 +1183,14 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  if (ty >= 40 && ty <= 66 && tx >= 16 && tx <= 136)
+  if (ty >= 138 && ty <= 176 && tx >= 16 && tx <= 224)
   {
-    scanNearbyWiFi();
-    return;
-  }
-
-  if (ty >= 40 && ty <= 66 && tx >= 144 && tx <= 224)
-  {
-    editingPassword = false;
-    connectAndSyncNTP(7000);
-    return;
-  }
-
-  if (ty >= 72 && ty <= 132 && scannedCount > 0)
-  {
-    int idx = (ty - 74) / 18;
-    if (idx >= 0 && idx < min(scannedCount, 3))
+    updateBLEAdvertisingPayload();
+    if (pAdvertising != nullptr)
     {
-      selectedSsidIdx = idx;
-      strncpy(wifiSsid, scannedSSIDs[idx].c_str(), sizeof(wifiSsid) - 1);
-      wifiSsid[sizeof(wifiSsid) - 1] = '\0';
-      wifiStatusMsg = "SELECTED";
+      pAdvertising->start();
     }
-    return;
-  }
-
-  if (ty >= 136 && ty <= 164 && tx >= 16 && tx <= 224)
-  {
-    editingPassword = true;
-    size_t len = strlen(wifiPassword);
-    editPassIdx = (len > 0) ? (int)(len - 1) : 0;
-    return;
-  }
-
-  if (ty >= 168 && ty <= 194)
-  {
-    size_t len = strlen(wifiPassword);
-    int charsetLen = (int)strlen(passCharset);
-
-    if (tx >= 16 && tx <= 66)
-    {
-      if (!editingPassword)
-      {
-        editingPassword = true;
-        editPassIdx = (len > 0) ? (int)(len - 1) : 0;
-      }
-      if (len == 0)
-      {
-        wifiPassword[0] = passCharset[editCharIdx];
-        wifiPassword[1] = '\0';
-        editPassIdx = 0;
-      }
-      else
-      {
-        char cur = wifiPassword[editPassIdx];
-        const char *pos = strchr(passCharset, cur);
-        int nextIdx = (pos == NULL) ? editCharIdx : (((int)(pos - passCharset) + 1) % charsetLen);
-        editCharIdx = nextIdx;
-        wifiPassword[editPassIdx] = passCharset[nextIdx];
-      }
-    }
-    else if (tx >= 70 && tx <= 118)
-    {
-      editingPassword = true;
-      if (len < sizeof(wifiPassword) - 1)
-      {
-        wifiPassword[len] = passCharset[editCharIdx];
-        wifiPassword[len + 1] = '\0';
-        editPassIdx = (int)len;
-      }
-    }
-    else if (tx >= 122 && tx <= 168)
-    {
-      editingPassword = true;
-      if (len > 0)
-      {
-        wifiPassword[len - 1] = '\0';
-        editPassIdx = (len >= 2) ? (int)(len - 2) : 0;
-      }
-    }
-    else if (tx >= 172 && tx <= 224)
-    {
-      wifiPassword[0] = '\0';
-      editPassIdx = 0;
-      editCharIdx = 0;
-    }
+    bleStatusMsg = bleConnected ? "CONNECTED" : "ADVERTISING";
   }
 }
 
@@ -1585,6 +1231,8 @@ void handleTouch()
           if (ty > 66 + i * 62 && ty < 116 + i * 62)
           {
             myPet.type = i;
+            myPet.stage = 0;
+            elapsedStageMs = 0;
             memset(myPet.name, 0, sizeof(myPet.name));
             strcpy(myPet.name, "MOCHI ");
             nameCharIdx = 0;
@@ -1611,6 +1259,7 @@ void handleTouch()
         else if (ty > 200 && ty < 248)
         {
           savePet();
+          markMainScreenDirty();
           currentState = STATE_MAIN;
         }
       }
@@ -1632,15 +1281,18 @@ void handleTouch()
           }
           else if (ty > 90 && ty < 126)
           {
-            myPet.happiness = min(100, myPet.happiness + 15);
-            myPet.hunger = max(0, myPet.hunger - 5);
-            currentAction = "PLAY";
-            actionEndTime = millis() + 2000;
-            savePet();
-            currentState = STATE_MAIN;
+            if (countBagItems() > 0)
+            {
+              currentState = STATE_PLAY_ITEM_SELECT;
+            }
+            else
+            {
+              startPlayOrWorkout(0);
+            }
           }
           else if (ty > 132 && ty < 168)
           {
+            lastBoughtSlotIdx = -1;
             currentState = STATE_ITEM_SELECT;
           }
           else if (ty > 174 && ty < 210)
@@ -1652,70 +1304,115 @@ void handleTouch()
       }
       else if (currentState == STATE_FEED_SELECT)
       {
-        if (tx > 25 && tx < 215)
-        {
-          if (ty > 62 && ty < 104)
-          {
-            selectedFoodType = 0;
-            myPet.hunger = min(100, myPet.hunger + 15);
-          }
-          else if (ty > 112 && ty < 154)
-          {
-            selectedFoodType = 1;
-            myPet.hunger = min(100, myPet.hunger + 20);
-            myPet.happiness = min(100, myPet.happiness + 5);
-          }
-          else if (ty > 162 && ty < 204)
-          {
-            selectedFoodType = 2;
-            myPet.hunger = min(100, myPet.hunger + 30);
-            myPet.happiness = min(100, myPet.happiness + 10);
-          }
-          else
-          {
-            return;
-          }
+        bool isHuman = (myPet.type == 2);
+        int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
 
-          currentAction = "EAT";
-          actionEndTime = millis() + 3000;
-          lastAnimTime = millis();
-          animFrame = 0;
-          savePet();
-          currentState = STATE_MAIN;
+        if (tx > 18 && tx < 222)
+        {
+          int shown = 0;
+          for (int i = 0; i < 2; i++)
+          {
+            int fid = foodIds[i];
+            if (myPet.foodQty[fid] <= 0)
+              continue;
+            int by = 56 + shown * 68;
+            if (ty > by && ty < by + 48)
+            {
+              myPet.foodQty[fid]--;
+              selectedFoodType = fid;
+              myPet.hunger = min(100, myPet.hunger + getFoodHungerGain(fid));
+              myPet.happiness = min(100, myPet.happiness + getFoodHappyGain(fid));
+              currentAction = "EAT";
+              actionEndTime = millis() + 3000;
+              lastAnimTime = millis();
+              animFrame = 0;
+              savePet();
+              markMainScreenDirty();
+              currentState = STATE_MAIN;
+              return;
+            }
+            shown++;
+          }
         }
-        else if (ty > 212 && ty < 258)
+        if (ty > 210 && ty < 258)
         {
           currentState = STATE_ACTIONS;
         }
       }
       else if (currentState == STATE_ITEM_SELECT)
       {
-        bool isHuman = (myPet.type == 2);
-        int cost1 = isHuman ? 600 : 300;
-        int cost2 = isHuman ? 1200 : 500;
-        int id1 = isHuman ? 3 : 1;
-        int id2 = isHuman ? 4 : 2;
+        ShopCardEntry entries[4];
+        buildShopEntries(entries);
 
-        if (tx > 20 && tx < 220)
+        for (int i = 0; i < 4; i++)
         {
-          if (ty > 64 && ty < 116 && myPet.coins >= cost1)
+          int col = i % 2;
+          int row = i / 2;
+          int x0 = SHOP_COL_X[col];
+          int y0 = SHOP_ROW_Y[row];
+          if ((int)tx >= x0 && (int)tx <= x0 + SHOP_CARD_W &&
+              (int)ty >= y0 && (int)ty <= y0 + SHOP_CARD_H)
           {
-            myPet.coins -= cost1;
-            myPet.ownedItem = id1;
-            myPet.happiness = min(100, myPet.happiness + 10);
-            savePet();
-            currentState = STATE_MAIN;
-          }
-          else if (ty > 126 && ty < 178 && myPet.coins >= cost2)
-          {
-            myPet.coins -= cost2;
-            myPet.ownedItem = id2;
-            myPet.happiness = min(100, myPet.happiness + 15);
-            savePet();
-            currentState = STATE_MAIN;
+            if (entries[i].kind == 1)
+            {
+              if (!entries[i].owned && myPet.coins >= entries[i].price && addItemToBag(entries[i].id))
+              {
+                myPet.coins -= entries[i].price;
+                lastBoughtSlotIdx = i;
+                lastBoughtAnimMs = millis();
+                lastAnimTime = millis();
+                animFrame = 0;
+                savePet();
+              }
+            }
+            else
+            {
+              if (myPet.coins >= entries[i].price && myPet.foodQty[entries[i].id] < 99)
+              {
+                myPet.coins -= entries[i].price;
+                myPet.foodQty[entries[i].id]++;
+                lastBoughtSlotIdx = i;
+                lastBoughtAnimMs = millis();
+                lastAnimTime = millis();
+                animFrame = 0;
+                savePet();
+              }
+            }
+            return;
           }
         }
-        if (ty > 200 && ty < 248)
+
+        if (ty >= 220 && ty <= 268)
+        {
+          lastBoughtSlotIdx = -1;
+          currentState = STATE_ACTIONS;
+        }
+      }
+      else if (currentState == STATE_PLAY_ITEM_SELECT)
+      {
+        if (tx > 18 && tx < 222)
+        {
+          int row = 0;
+          for (int i = 0; i < MAX_BAG_ITEMS; i++)
+          {
+            int id = myPet.bagItems[i];
+            if (id <= 0)
+              continue;
+            int by = 44 + row * 38;
+            if (ty > by && ty < by + 32)
+            {
+              startPlayOrWorkout(id);
+              return;
+            }
+            row++;
+          }
+          if (ty > 176 && ty < 212)
+          {
+            startPlayOrWorkout(0);
+            return;
+          }
+        }
+        if (ty > 214 && ty < 260)
         {
           currentState = STATE_ACTIONS;
         }
@@ -1737,25 +1434,29 @@ void handleTouch()
       int dx = (int)tx - (int)touchStartX;
       int dy = (int)ty - (int)touchStartY;
 
-      if (!swipeHandled && abs(dx) > 55 && abs(dx) > abs(dy) * 1.5)
+      if (!swipeHandled && abs(dx) > 45 && abs(dx) > abs(dy) * 1.2)
       {
         if (dx > 0)
         {
           if (currentState == STATE_MAIN)
           {
             currentState = STATE_LV_UI;
-            lv_obj_invalidate(lv_scr_act());
+            if (ui_WatchScreen != nullptr)
+            {
+              lv_scr_load(ui_WatchScreen);
+              lv_obj_invalidate(ui_WatchScreen);
+            }
             swipeHandled = true;
             petDistance = 0;
           }
           else if (currentState == STATE_ACTIONS)
           {
+            markMainScreenDirty();
             currentState = STATE_MAIN;
             swipeHandled = true;
           }
           else if (currentState == STATE_SETTINGS)
           {
-            editingPassword = false;
             confirmResetPet = false;
             currentState = STATE_ACTIONS;
             swipeHandled = true;
@@ -1777,6 +1478,7 @@ void handleTouch()
           }
           else if (currentState == STATE_LV_UI)
           {
+            markMainScreenDirty();
             currentState = STATE_MAIN;
             swipeHandled = true;
           }
@@ -1816,9 +1518,12 @@ void setup()
 
   initSquareLineUI();
   loadPet();
-  initWiFiAndNTP(8000);
-  initESPNow();
-  lastActivityTime = millis();
+  initBLE();
+  unsigned long t0 = millis();
+  lastActivityTime = t0;
+  lastStageCheckTime = t0;
+  lastHungerDecayTime = t0;
+  lastHappyDecayTime = t0;
 }
 
 void loop()
@@ -1826,7 +1531,47 @@ void loop()
   unsigned long now = millis();
 
   handleTouch();
-  checkPeriodicNTPSync(now);
+
+  if (lastStageCheckTime == 0)
+    lastStageCheckTime = now;
+  unsigned long dtStage = now - lastStageCheckTime;
+  lastStageCheckTime = now;
+
+  if (!isSleeping && myPet.initialized && myPet.stage < MAX_STAGE)
+  {
+    elapsedStageMs += dtStage;
+    if (elapsedStageMs >= EVOLVE_INTERVAL_MS)
+    {
+      elapsedStageMs -= EVOLVE_INTERVAL_MS;
+      myPet.stage++;
+      savePet();
+    }
+  }
+
+  if (!isSleeping && myPet.initialized)
+  {
+    unsigned long hInterval = getHungerDecayIntervalMs(myPet.type, myPet.stage);
+    unsigned long cInterval = getHappyDecayIntervalMs(myPet.type, myPet.stage);
+
+    if (now - lastHungerDecayTime >= hInterval)
+    {
+      lastHungerDecayTime = now;
+      myPet.hunger = max(0, myPet.hunger - 1);
+      savePet();
+    }
+    if (now - lastHappyDecayTime >= cInterval)
+    {
+      lastHappyDecayTime = now;
+      myPet.happiness = max(0, myPet.happiness - 1);
+      savePet();
+    }
+  }
+
+  if (now - lastBleAdvUpdate > 5000)
+  {
+    lastBleAdvUpdate = now;
+    updateBLEAdvertisingPayload();
+  }
 
   if (!isSleeping && currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
   {
@@ -1842,6 +1587,10 @@ void loop()
 
   if (currentState == STATE_LV_UI)
   {
+    if (ui_WatchScreen != nullptr && lv_scr_act() != ui_WatchScreen)
+    {
+      lv_scr_load(ui_WatchScreen);
+    }
     int hh = 12, mm = 0, ss = 0, day = 0;
     readCurrentLocalTime(hh, mm, ss, day, now);
 
@@ -1858,8 +1607,8 @@ void loop()
 
     if (currentState == STATE_VISIT)
     {
-      broadcastMyPet();
-      if (friendFound && (now - lastFriendSeen < 3000))
+      scanNearbyBLEFriends();
+      if (friendFound && (now - lastFriendSeen < 4000))
       {
         myPet.happiness = min(100, myPet.happiness + 1);
       }
@@ -1869,18 +1618,9 @@ void loop()
   if (currentAction != "IDLE" && now > actionEndTime)
   {
     currentAction = "IDLE";
-  }
-
-  if (now - lastDecayTime > 30000)
-  {
-    lastDecayTime = now;
-    if (currentState == STATE_MAIN || currentState == STATE_LV_UI ||
-        currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT ||
-        currentState == STATE_ITEM_SELECT || currentState == STATE_SETTINGS)
+    if (activePlayItem > 0)
     {
-      myPet.hunger = max(0, myPet.hunger - 1);
-      myPet.happiness = max(0, myPet.happiness - 1);
-      savePet();
+      activePlayItem = 0;
     }
   }
 
