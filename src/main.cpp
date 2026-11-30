@@ -1,7 +1,7 @@
 #include <Arduino.h>
+#include <WiFi.h>
 #include <LovyanGFX.hpp>
 #include <Preferences.h>
-#include <NimBLEDevice.h>
 #include <sys/time.h>
 #include <time.h>
 #include <math.h>
@@ -16,18 +16,15 @@ extern "C"
 }
 
 // ==========================================
-// 0. NimBLE 服務、時間對時與串門子設定
+// 0. Wi-Fi、NTP 與時間設定
 // ==========================================
-static const char *BLE_DEVICE_NAME = "MOCHI_WATCH";
-static const char *TIME_SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
-static const char *TIME_CHAR_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";
-static const uint16_t PET_MFG_ID = 0x0999;
+static const char *WIFI_SSID = "AP_Clinicone";
+static const char *WIFI_PASSWORD = "26259622";
 static const long TZ_OFFSET_SEC = 8 * 3600; // UTC+8
 
-String bleStatusMsg = "BLE INIT";
-bool bleConnected = false;
-bool bleTimeSynced = false;
-bool bleScanBusy = false;
+String wifiStatusMsg = "WIFI: READY";
+bool timeSynced = false;
+bool wifiSyncBusy = false;
 
 // ==========================================
 // 1. LovyanGFX 硬體驅動設定 (Waveshare 1.69")
@@ -115,7 +112,7 @@ LGFX_Sprite canvas(&tft);
 Preferences prefs;
 
 // ==========================================
-// 2. 頁面狀態、Pixel Art 背景陣列與共用全域變數
+// 2. 頁面狀態、早晚 Pixel Art 背景陣列與共用全域變數
 // ==========================================
 enum ScreenState
 {
@@ -132,22 +129,13 @@ enum ScreenState
 };
 ScreenState currentState = STATE_SELECT;
 
-// 240x280 RGB565 Pixel Art 背景陣列（請於獨立標頭檔/原始檔定義 pixelArtBg240x280）
-// extern const uint16_t pixelArtBg240x280[240 * 280];
-#include "pixel_bg.h"
+#include "bg_morning.h"
+#include "bg_night.h"
+
 #include "sprites.h"
 #include "ui_cards.h"
 #include "evolution.h"
 #include "animations.h"
-
-struct PetBeaconPayload
-{
-  uint8_t type;
-  uint8_t stage;
-  uint8_t hunger;
-  uint8_t happiness;
-  char name[12];
-};
 
 PetData myPet;
 PetData friendPet;
@@ -171,7 +159,6 @@ unsigned long lastStageCheckTime = 0;
 unsigned long elapsedStageMs = 0;
 unsigned long lastAnimTime = 0;
 unsigned long lastLvTickTime = 0;
-unsigned long lastBleAdvUpdate = 0;
 unsigned long actionEndTime = 0;
 String currentAction = "IDLE";
 int animFrame = 0;
@@ -193,6 +180,7 @@ static lv_point_t minPts[2];
 static lv_point_t secPts[2];
 
 static bool mainScreenDirty = true;
+static const uint16_t *lastRenderedBg = nullptr;
 static int lastRenderedAnimFrame = -1;
 static String lastRenderedAction = "";
 static int lastRenderedHunger = -1;
@@ -200,14 +188,12 @@ static int lastRenderedHappy = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
 
-static NimBLEAdvertising *pAdvertising = nullptr;
-static NimBLEScan *pBLEScan = nullptr;
-
 // ==========================================
 // 3. 函式原型宣告
 // ==========================================
-void applyUnixEpochUTC8(uint32_t epochSec);
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now);
+const uint16_t *getBackgroundForHour(int hh);
+void syncTimeByWiFi();
 void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p);
 void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data);
 void pumpLVGLTicks();
@@ -232,9 +218,6 @@ void loadPet();
 void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
-void updateBLEAdvertisingPayload();
-void initBLE();
-void scanNearbyBLEFriends();
 void drawPageDots(int activeIdx, int yPos);
 void renderActionsPage();
 void renderSettingsPage();
@@ -243,23 +226,11 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress);
 void handleTouch();
 
 // ==========================================
-// 4. NimBLE 連線、對時與串門子邏輯
+// 4. 時間與 Wi-Fi NTP 邏輯
 // ==========================================
-void applyUnixEpochUTC8(uint32_t epochSec)
-{
-  if (epochSec < 1700000000UL)
-    return;
-  struct timeval tv;
-  tv.tv_sec = (time_t)(epochSec + TZ_OFFSET_SEC);
-  tv.tv_usec = 0;
-  settimeofday(&tv, nullptr);
-  bleTimeSynced = true;
-  bleStatusMsg = "TIME SYNCED";
-}
-
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now)
 {
-  if (bleTimeSynced)
+  if (timeSynced)
   {
     time_t tNow = time(nullptr);
     struct tm timeinfo;
@@ -281,159 +252,83 @@ bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now
   return false;
 }
 
-class WatchServerCallbacks : public NimBLEServerCallbacks
+const uint16_t *getBackgroundForHour(int hh)
 {
-  void onConnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo) override
+  if (hh >= 7 && hh < 17)
   {
-    (void)pServer;
-    (void)connInfo;
-    bleConnected = true;
-    bleStatusMsg = "CONNECTED";
+    return bgMorning240x280;
   }
-
-  void onDisconnect(NimBLEServer *pServer, NimBLEConnInfo &connInfo, int reason) override
-  {
-    (void)pServer;
-    (void)connInfo;
-    (void)reason;
-    bleConnected = false;
-    bleStatusMsg = bleTimeSynced ? "TIME SYNCED" : "ADVERTISING";
-    if (pAdvertising != nullptr)
-    {
-      pAdvertising->start();
-    }
-  }
-};
-
-class TimeWriteCallbacks : public NimBLECharacteristicCallbacks
-{
-  void onWrite(NimBLECharacteristic *pCharacteristic, NimBLEConnInfo &connInfo) override
-  {
-    (void)connInfo;
-    std::string val = std::string(pCharacteristic->getValue());
-    if (val.empty())
-      return;
-
-    uint32_t epoch = 0;
-    if (val.size() >= 10 && isdigit((unsigned char)val[0]))
-    {
-      String s = String(val.c_str()).substring(0, 10);
-      epoch = (uint32_t)strtoul(s.c_str(), nullptr, 10);
-    }
-    else if (val.size() >= 4)
-    {
-      memcpy(&epoch, val.data(), sizeof(uint32_t));
-    }
-
-    if (epoch > 0)
-    {
-      applyUnixEpochUTC8(epoch);
-    }
-  }
-};
-
-class FriendScanCallbacks : public NimBLEScanCallbacks
-{
-  void onResult(const NimBLEAdvertisedDevice *advertisedDevice) override
-  {
-    if (advertisedDevice == nullptr || !advertisedDevice->haveManufacturerData())
-      return;
-    std::string mfg = advertisedDevice->getManufacturerData();
-    if (mfg.size() < 2 + sizeof(PetBeaconPayload))
-      return;
-
-    uint16_t mfgId = (uint8_t)mfg[0] | ((uint16_t)(uint8_t)mfg[1] << 8);
-    if (mfgId != PET_MFG_ID)
-      return;
-
-    PetBeaconPayload payload;
-    memcpy(&payload, mfg.data() + 2, sizeof(PetBeaconPayload));
-
-    if (String(payload.name) == String(myPet.name) && payload.type == myPet.type)
-    {
-      return;
-    }
-
-    friendPet.initialized = true;
-    friendPet.type = payload.type;
-    friendPet.stage = constrain((int)payload.stage, 0, MAX_STAGE);
-    friendPet.hunger = payload.hunger;
-    friendPet.happiness = payload.happiness;
-    strncpy(friendPet.name, payload.name, sizeof(friendPet.name) - 1);
-    friendPet.name[sizeof(friendPet.name) - 1] = '\0';
-
-    friendFound = true;
-    lastFriendSeen = millis();
-  }
-};
-
-void updateBLEAdvertisingPayload()
-{
-  if (pAdvertising == nullptr)
-    return;
-
-  PetBeaconPayload payload = {};
-  payload.type = (uint8_t)myPet.type;
-  payload.stage = (uint8_t)constrain(myPet.stage, 0, MAX_STAGE);
-  payload.hunger = (uint8_t)constrain(myPet.hunger, 0, 100);
-  payload.happiness = (uint8_t)constrain(myPet.happiness, 0, 100);
-  strncpy(payload.name, myPet.name, sizeof(payload.name) - 1);
-
-  std::string mfgData;
-  mfgData.push_back((char)(PET_MFG_ID & 0xFF));
-  mfgData.push_back((char)((PET_MFG_ID >> 8) & 0xFF));
-  mfgData.append((const char *)&payload, sizeof(PetBeaconPayload));
-
-  NimBLEAdvertisementData advData;
-  advData.setManufacturerData(mfgData);
-
-  NimBLEAdvertisementData scanRespData;
-  scanRespData.setName(BLE_DEVICE_NAME);
-
-  pAdvertising->setAdvertisementData(advData);
-  pAdvertising->setScanResponseData(scanRespData);
+  return bgNight240x280;
 }
 
-void initBLE()
+void syncTimeByWiFi()
 {
-  NimBLEDevice::init(BLE_DEVICE_NAME);
-  NimBLEDevice::setPower(ESP_PWR_LVL_P9);
-  NimBLEServer *pServer = NimBLEDevice::createServer();
-  pServer->setCallbacks(new WatchServerCallbacks());
-
-  NimBLEService *pService = pServer->createService(TIME_SERVICE_UUID);
-  NimBLECharacteristic *pTimeChar = pService->createCharacteristic(
-      TIME_CHAR_UUID,
-      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
-  pTimeChar->setCallbacks(new TimeWriteCallbacks());
-
-  pAdvertising = NimBLEDevice::getAdvertising();
-  pAdvertising->enableScanResponse(true);
-  updateBLEAdvertisingPayload();
-  pAdvertising->start();
-
-  pBLEScan = NimBLEDevice::getScan();
-  pBLEScan->setScanCallbacks(new FriendScanCallbacks(), false);
-  pBLEScan->setActiveScan(true);
-  pBLEScan->setInterval(100);
-  pBLEScan->setWindow(80);
-
-  bleStatusMsg = "ADVERTISING";
-  lastBleAdvUpdate = millis();
-}
-
-void scanNearbyBLEFriends()
-{
-  if (pBLEScan == nullptr || bleScanBusy)
+  if (wifiSyncBusy)
     return;
-  bleScanBusy = true;
-  if (pAdvertising != nullptr)
-    pAdvertising->stop();
-  pBLEScan->start(1000, /*isContinue=*/false);
-  pBLEScan->clearResults();
-  if (pAdvertising != nullptr)
-    pAdvertising->start();
-  bleScanBusy = false;
+  wifiSyncBusy = true;
+  wifiStatusMsg = "WIFI: CONNECTING...";
+  if (currentState == STATE_SETTINGS)
+  {
+    renderSettingsPage();
+    canvas.pushSprite(0, 0);
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  unsigned long tStart = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - tStart < 10000))
+  {
+    delay(250);
+  }
+
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    wifiStatusMsg = "WIFI: FAILED";
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    wifiSyncBusy = false;
+    return;
+  }
+
+  wifiStatusMsg = "NTP: SYNCING...";
+  if (currentState == STATE_SETTINGS)
+  {
+    renderSettingsPage();
+    canvas.pushSprite(0, 0);
+  }
+
+  configTime(TZ_OFFSET_SEC, 0, "pool.ntp.org", "time.google.com");
+
+  struct tm timeinfo;
+  bool synced = false;
+  unsigned long ntpStart = millis();
+  while (millis() - ntpStart < 8000)
+  {
+    if (getLocalTime(&timeinfo, 250) && timeinfo.tm_year > (2020 - 1900))
+    {
+      synced = true;
+      break;
+    }
+  }
+
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+
+  if (synced)
+  {
+    timeSynced = true;
+    char buf[24];
+    snprintf(buf, sizeof(buf), "NTP OK %02d:%02d", timeinfo.tm_hour, timeinfo.tm_min);
+    wifiStatusMsg = String(buf);
+    markMainScreenDirty();
+  }
+  else
+  {
+    wifiStatusMsg = "NTP: TIMEOUT";
+  }
+
+  wifiSyncBusy = false;
 }
 
 // ==========================================
@@ -564,8 +459,13 @@ void renderPetOnSquareLineScreen()
 {
   pumpLVGLTicks();
 
+  int hh = 12, mm = 0, ss = 0, day = 0;
+  readCurrentLocalTime(hh, mm, ss, day, millis());
+  const uint16_t *bgPtr = getBackgroundForHour(hh);
+
   bool stateChanged =
       mainScreenDirty ||
+      (bgPtr != lastRenderedBg) ||
       (animFrame != lastRenderedAnimFrame) ||
       (currentAction != lastRenderedAction) ||
       (myPet.hunger != lastRenderedHunger) ||
@@ -578,8 +478,8 @@ void renderPetOnSquareLineScreen()
     return;
   }
 
-  // 1. 先在 canvas 畫出完整的 240x280 Pixel Art 背景陣列
-  canvas.pushImage(0, 0, 240, 280, pixelArtBg240x280);
+  // 1. 依時段在 canvas 畫出 240x280 Pixel Art 背景陣列（07:00-17:00 日間，其餘夜間）
+  canvas.pushImage(0, 0, 240, 280, bgPtr);
 
   // 2. 在同一張 canvas 上疊加狀態資訊與動物角色
   canvas.setTextSize(2);
@@ -606,6 +506,7 @@ void renderPetOnSquareLineScreen()
   canvas.pushSprite(0, 0);
 
   mainScreenDirty = false;
+  lastRenderedBg = bgPtr;
   lastRenderedAnimFrame = animFrame;
   lastRenderedAction = currentAction;
   lastRenderedHunger = myPet.hunger;
@@ -836,7 +737,6 @@ void savePet()
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
-  updateBLEAdvertisingPayload();
 }
 
 void loadPet()
@@ -897,7 +797,6 @@ void resetPetData()
   nameCharIdx = 0;
   confirmResetPet = false;
 
-  updateBLEAdvertisingPayload();
   currentState = STATE_SELECT;
 }
 
@@ -999,38 +898,36 @@ void renderSettingsPage()
 
   canvas.setTextColor(TFT_CYAN);
   canvas.setTextSize(2);
-  canvas.setCursor(44, 14);
-  canvas.print("BLE SETTINGS");
+  canvas.setCursor(52, 12);
+  canvas.print("SETTINGS");
 
-  canvas.drawRoundRect(16, 48, 208, 76, 8, tft.color565(65, 75, 105));
+  canvas.drawRoundRect(16, 42, 208, 64, 8, tft.color565(65, 75, 105));
   canvas.setTextSize(1);
-  canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setCursor(26, 58);
-  canvas.printf("DEVICE: %s", BLE_DEVICE_NAME);
+  canvas.setTextColor(timeSynced ? TFT_GREEN : TFT_YELLOW);
+  canvas.setCursor(26, 54);
+  canvas.printf("%s", wifiStatusMsg.c_str());
 
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(26, 76);
-  canvas.printf("STATUS: %s", bleStatusMsg.c_str());
+  int hh = 12, mm = 0, ss = 0, day = 0;
+  readCurrentLocalTime(hh, mm, ss, day, millis());
+  canvas.setTextColor(TFT_CYAN);
+  canvas.setCursor(26, 74);
+  canvas.printf("NOW %02d:%02d (%s)", hh, mm, (hh >= 7 && hh < 17) ? "MORNING" : "NIGHT");
 
-  canvas.setTextColor(bleTimeSynced ? TFT_GREEN : TFT_ORANGE);
-  canvas.setCursor(26, 94);
-  canvas.print(bleTimeSynced ? "CLOCK: UTC+8 SYNCED" : "CLOCK: WRITE EPOCH VIA BLE");
-
-  canvas.fillRoundRect(16, 138, 208, 38, 8, tft.color565(45, 105, 175));
+  canvas.fillRoundRect(16, 122, 208, 42, 8, tft.color565(35, 125, 110));
   canvas.setTextColor(TFT_WHITE);
-  canvas.setTextSize(2);
-  canvas.setCursor(38, 150);
-  canvas.print("RESTART BLE");
+  canvas.setTextSize(1);
+  canvas.setCursor(50, 139);
+  canvas.print("SYNC WIFI TIME (UTC+8)");
 
   uint16_t resetCol = confirmResetPet ? TFT_RED : tft.color565(140, 45, 55);
-  canvas.fillRoundRect(16, 188, 208, 34, 8, resetCol);
+  canvas.fillRoundRect(16, 178, 208, 38, 8, resetCol);
   canvas.setTextColor(TFT_WHITE);
   canvas.setTextSize(1);
-  canvas.setCursor(confirmResetPet ? 64 : 84, 201);
+  canvas.setCursor(confirmResetPet ? 64 : 84, 193);
   canvas.print(confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET");
 
   canvas.setTextColor(tft.color565(150, 170, 200));
-  canvas.setCursor(16, 236);
+  canvas.setCursor(16, 234);
   canvas.print("-> SWIPE RIGHT BACK TO ACTIONS");
 }
 
@@ -1127,28 +1024,13 @@ void renderUI()
     canvas.setTextColor(TFT_CYAN);
     canvas.setTextSize(2);
     canvas.setCursor(35, 20);
-    canvas.print("BLE PLAY!");
+    canvas.print("VISIT");
 
-    if (friendFound && (millis() - lastFriendSeen < 6000))
-    {
-      drawPetCharacter(68, 145, myPet.type, "PLAY", animFrame);
-      drawPetCharacter(172, 145, friendPet.type, "PLAY", animFrame + 1);
-
-      canvas.setTextSize(1);
-      canvas.setTextColor(TFT_WHITE);
-      canvas.setCursor(45, 190);
-      canvas.print(myPet.name);
-      canvas.setCursor(150, 190);
-      canvas.print(friendPet.name);
-    }
-    else
-    {
-      canvas.setTextSize(1);
-      canvas.setTextColor(TFT_LIGHTGREY);
-      canvas.setCursor(42, 130);
-      canvas.print("Scanning nearby BLE pet...");
-      drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
-    }
+    canvas.setTextSize(1);
+    canvas.setTextColor(TFT_LIGHTGREY);
+    canvas.setCursor(42, 130);
+    canvas.print("BLE disabled in Wi-Fi mode");
+    drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
 
     canvas.fillRoundRect(60, 220, 120, 42, 10, TFT_MAROON);
     canvas.setTextSize(2);
@@ -1168,7 +1050,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   if (!isNewPress)
     return;
 
-  if (ty >= 188 && ty <= 222 && tx >= 16 && tx <= 224)
+  if (ty >= 178 && ty <= 216 && tx >= 16 && tx <= 224)
   {
     if (!confirmResetPet)
     {
@@ -1183,14 +1065,10 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  if (ty >= 138 && ty <= 176 && tx >= 16 && tx <= 224)
+  if (ty >= 122 && ty <= 164 && tx >= 16 && tx <= 224)
   {
-    updateBLEAdvertisingPayload();
-    if (pAdvertising != nullptr)
-    {
-      pAdvertising->start();
-    }
-    bleStatusMsg = bleConnected ? "CONNECTED" : "ADVERTISING";
+    syncTimeByWiFi();
+    lastActivityTime = millis();
   }
 }
 
@@ -1518,12 +1396,15 @@ void setup()
 
   initSquareLineUI();
   loadPet();
-  initBLE();
   unsigned long t0 = millis();
   lastActivityTime = t0;
   lastStageCheckTime = t0;
   lastHungerDecayTime = t0;
   lastHappyDecayTime = t0;
+
+  // 開機後自動同步一次 Wi-Fi NTP 時間（UTC+8）
+  syncTimeByWiFi();
+  lastActivityTime = millis();
 }
 
 void loop()
@@ -1567,13 +1448,7 @@ void loop()
     }
   }
 
-  if (now - lastBleAdvUpdate > 5000)
-  {
-    lastBleAdvUpdate = now;
-    updateBLEAdvertisingPayload();
-  }
-
-  if (!isSleeping && currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
+  if (!isSleeping && !wifiSyncBusy && currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
   {
     enterSleepMode();
     return;
@@ -1604,15 +1479,6 @@ void loop()
   {
     lastAnimTime = now;
     animFrame = (animFrame + 1) % 4;
-
-    if (currentState == STATE_VISIT)
-    {
-      scanNearbyBLEFriends();
-      if (friendFound && (now - lastFriendSeen < 4000))
-      {
-        myPet.happiness = min(100, myPet.happiness + 1);
-      }
-    }
   }
 
   if (currentAction != "IDLE" && now > actionEndTime)

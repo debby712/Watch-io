@@ -11,9 +11,9 @@ More information about PlatformIO Unit Testing:
 - https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
 
 -png to h 
-1.python png_to_rgb565.py bg_240x280.png src/pixel_bg.cpp
+1.python3 png_to_rgb565.py bg_240x280.png src/pixel_bg.cpp
 轉h
-2.python3 -c '
+<!-- 2.python3 -c '
 from pathlib import Path
 raw = Path("src/pixel_bg.h").read_text(encoding="utf-8")
 if "static const uint16_t pixelArtBg240x280" not in raw:
@@ -22,7 +22,7 @@ if "#ifndef PIXEL_BG_H" not in raw:
     raw = "#ifndef PIXEL_BG_H\n#define PIXEL_BG_H\n\n" + raw + "\n#endif\n"
 Path("src/pixel_bg.h").write_text(raw, encoding="utf-8")
 print("已確認 src/pixel_bg.h 格式完整")
-'
+' -->
 換色
 3.python3 -c '
 import re
@@ -38,4 +38,4 @@ swapped_txt = re.sub(r"0x[0-9A-Fa-f]{4}", swap_hex, txt)
 out = "#ifndef PIXEL_BG_H\n#define PIXEL_BG_H\n\n" + swapped_txt + "\n#endif\n"
 Path("src/pixel_bg.h").write_text(out, encoding="utf-8")
 print("已由 src/pixel_bg.cpp 產生交換後的 src/pixel_bg.h")
-'
+'   
