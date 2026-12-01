@@ -122,6 +122,7 @@ enum ScreenState
   STATE_MAIN,
   STATE_STATS,
   STATE_ACTIONS,
+  STATE_EARN,
   STATE_FEED_SELECT,
   STATE_ITEM_SELECT,
   STATE_PLAY_ITEM_SELECT,
@@ -136,9 +137,8 @@ ScreenState currentState = STATE_SELECT;
 #include "bg_menu.h"
 
 // ==========================================
-// 統一垂直捲動列表參數（移除頂部標題後可視高度 212px）
+// 統一垂直捲動列表參數（左右 16px Padding，MENU 上方加大 Padding）
 // ==========================================
-// 頁面外圍 Padding：左右 16px、上下 14px（底部留給 BACK/NAV 按鈕）
 const int OUTER_PAD_X = 16;
 const int OUTER_PAD_TOP = 14;
 const int OUTER_PAD_BOTTOM = 266;
@@ -156,10 +156,35 @@ int menuDragStartY = 0;
 int menuDragStartScrollY = 0;
 bool menuDidDrag = false;
 
+int getMaxMenuScrollY(int itemCount)
+{
+  if (itemCount <= 0)
+    return 0;
+  int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
+  return max(0, totalH - MENU_LIST_H);
+}
+
+void drawMenuScrollBar(int itemCount)
+{
+  int maxScroll = getMaxMenuScrollY(itemCount);
+  if (maxScroll <= 0)
+    return;
+
+  int trackX = 220;
+  int trackY = MENU_LIST_TOP + 2;
+  int trackH = MENU_LIST_H - 4;
+  int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
+  int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
+
+  canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
+  canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
+}
+
 #include "sprites.h"
 #include "ui_cards.h"
 #include "evolution.h"
 #include "animations.h"
+#include "earn_game.h"
 
 PetData myPet;
 PetData friendPet;
@@ -249,9 +274,7 @@ void loadPet();
 void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
-// int getMaxMenuScrollY(int itemCount);
 void resetMenuScroll();
-// void drawMenuScrollBar(int itemCount);
 void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel);
 bool handleBottomNavTouch(uint16_t tx, uint16_t ty);
 void renderStatsPage();
@@ -850,35 +873,11 @@ void wakeUpFromSleep()
 // ==========================================
 // 7. 捲動輔助、畫面渲染與第一層底部左右按鈕
 // ==========================================
-int getMaxMenuScrollY(int itemCount)
-{
-  if (itemCount <= 0)
-    return 0;
-  int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
-  return max(0, totalH - MENU_LIST_H);
-}
-
 void resetMenuScroll()
 {
   menuScrollY = 0;
   menuDragging = false;
   menuDidDrag = false;
-}
-
-void drawMenuScrollBar(int itemCount)
-{
-  int maxScroll = getMaxMenuScrollY(itemCount);
-  if (maxScroll <= 0)
-    return;
-
-  int trackX = 232;
-  int trackY = MENU_LIST_TOP + 2;
-  int trackH = MENU_LIST_H - 4;
-  int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
-  int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
-
-  canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
-  canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
 }
 
 void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel)
@@ -1021,7 +1020,6 @@ void renderStatsPage()
   uint16_t frameCyan = tft.color565(45, 210, 225);
   uint16_t innerDark = tft.color565(10, 24, 38);
 
-  // HUNGER 區塊（從 y = 14 開始，左右各 16px Padding）
   canvas.fillRoundRect(padX, 14, 96, 20, 6, innerDark);
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
@@ -1037,7 +1035,6 @@ void renderStatsPage()
     drawPixelOnigiri(padX + 8 + i * 32, 46, i < litRice);
   }
 
-  // HAPPY 區塊
   canvas.fillRoundRect(padX, 84, 86, 20, 6, innerDark);
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
@@ -1048,7 +1045,6 @@ void renderStatsPage()
   canvas.fillRoundRect(padX + 4, 110, innerW - 8, 32, 8, innerDark);
   drawHappyRainbowBar(padX + 10, 115, innerW - 20, 22, myPet.happiness);
 
-  // 金幣區塊
   canvas.fillRoundRect(padX, 156, innerW, 46, 12, frameCyan);
   canvas.fillRoundRect(padX + 4, 160, innerW - 8, 38, 10, innerDark);
 
@@ -1064,11 +1060,12 @@ void renderActionsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  const int itemCount = 6;
+  const int itemCount = 7;
   const char *labels[itemCount] = {
       "FEED",
       (myPet.type == 2) ? "WORKOUT" : "PLAY",
       "ITEM",
+      "EARN",
       "VISIT",
       "PET INFO",
       "SETTING"};
@@ -1179,6 +1176,12 @@ void renderUI()
   if (currentState == STATE_ACTIONS)
   {
     renderActionsPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+  if (currentState == STATE_EARN)
+  {
+    renderEarnMiniGamePage();
     canvas.pushSprite(0, 0);
     return;
   }
@@ -1345,14 +1348,19 @@ void handleScrollableItemClick(int hitIdx)
       break;
     case 3:
       resetMenuScroll();
-      currentState = STATE_VISIT;
-      friendFound = false;
+      startEarnMiniGame(millis());
+      currentState = STATE_EARN;
       break;
     case 4:
       resetMenuScroll();
-      currentState = STATE_PET_INFO;
+      currentState = STATE_VISIT;
+      friendFound = false;
       break;
     case 5:
+      resetMenuScroll();
+      currentState = STATE_PET_INFO;
+      break;
+    case 6:
       confirmResetPet = false;
       resetMenuScroll();
       currentState = STATE_SETTINGS;
@@ -1447,6 +1455,20 @@ void handleTouch()
       menuDragging = false;
       menuDidDrag = false;
 
+      if (currentState == STATE_EARN)
+      {
+        bool goBack = false;
+        if (handleEarnMiniGameTouch(tx, ty, goBack) && goBack)
+        {
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
+        }
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
+
       // 第一層頁面先檢查底部左右按鈕
       if ((currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
           handleBottomNavTouch(tx, ty))
@@ -1532,7 +1554,7 @@ void handleTouch()
       }
       else if (currentState == STATE_FEED_SELECT)
       {
-        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
+        if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
         {
           resetMenuScroll();
           currentState = STATE_ACTIONS;
@@ -1540,7 +1562,7 @@ void handleTouch()
       }
       else if (currentState == STATE_ITEM_SELECT)
       {
-        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
+        if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
         {
           lastBoughtSlotIdx = -1;
           resetMenuScroll();
@@ -1549,7 +1571,7 @@ void handleTouch()
       }
       else if (currentState == STATE_PLAY_ITEM_SELECT)
       {
-        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
+        if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
         {
           resetMenuScroll();
           currentState = STATE_ACTIONS;
@@ -1583,7 +1605,7 @@ void handleTouch()
           }
           else if (currentState == STATE_ACTIONS)
           {
-            maxS = getMaxMenuScrollY(6);
+            maxS = getMaxMenuScrollY(7);
           }
           else if (currentState == STATE_FEED_SELECT)
           {
@@ -1682,7 +1704,7 @@ void handleTouch()
       }
       else if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
                (int)lastTouchY >= MENU_LIST_TOP && (int)lastTouchY <= MENU_LIST_BOTTOM &&
-               (int)lastTouchX >= 18 && (int)lastTouchX <= 222)
+               (int)lastTouchX >= 16 && (int)lastTouchX <= 220)
       {
         int contentY = (int)lastTouchY - MENU_LIST_TOP + menuScrollY;
         int hitIdx = contentY / MENU_ITEM_STEP;
@@ -1786,6 +1808,11 @@ void loop()
     lv_timer_handler();
     delay(5);
     return;
+  }
+
+  if (currentState == STATE_EARN)
+  {
+    updateEarnMiniGame(now);
   }
 
   if (now - lastAnimTime > 300)
