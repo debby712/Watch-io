@@ -177,6 +177,7 @@ void drawMenuScrollBar(int itemCount)
 #include "evolution.h"
 #include "animations.h"
 #include "earn_game.h"
+#include "wake_gift.h"
 
 PetData myPet;
 PetData friendPet;
@@ -523,6 +524,7 @@ void renderPetMainPage()
 
   canvas.pushImage(0, 0, 240, 280, bgPtr);
   drawPetCharacter(120, 174, myPet.type, currentAction, animFrame, 1.35f);
+  drawWakeGiftOverlay(156, 118, animFrame);
   drawBottomNavButtons(true, "< CLOCK", true, "STATS >");
   canvas.pushSprite(0, 0);
 
@@ -794,6 +796,7 @@ void wakeUpFromSleep()
   lastStageCheckTime = millis();
   wakeIgnoreTouchUntil = millis() + 350;
   tft.setBrightness(200);
+  triggerWakeGift(millis());
   markMainScreenDirty();
 }
 
@@ -1683,13 +1686,13 @@ void loop()
   unsigned long now = millis();
 
   handleTouch();
-
+  updateWakeGift(now);
   if (lastStageCheckTime == 0)
     lastStageCheckTime = now;
   unsigned long dtStage = now - lastStageCheckTime;
   lastStageCheckTime = now;
 
-  if (!isSleeping && myPet.initialized && myPet.stage < MAX_STAGE)
+  if (!isWakeGiftActive() && currentAction != "IDLE" && now > actionEndTime)
   {
     elapsedStageMs += dtStage;
     if (elapsedStageMs >= EVOLVE_INTERVAL_MS)
