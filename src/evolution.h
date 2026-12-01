@@ -10,7 +10,8 @@ enum FaceExpression
     EXPR_NORMAL = 0,
     EXPR_HAPPY = 1,
     EXPR_TIRED = 2,
-    EXPR_HUNGRY = 3
+    EXPR_HUNGRY = 3,
+    EXPR_SAD_TEARS = 4
 };
 
 struct StageVisualStyle
@@ -124,12 +125,27 @@ inline StageVisualStyle getStageVisualStyle(int type, int stage)
 
     return st;
 }
+inline bool isHungerLow2Grid(int hunger)
+{
+    int litRice = constrain((hunger * 6 + 99) / 100, 0, 6);
+    return litRice <= 2;
+}
+
+inline bool isHappyLow2Grid(int happy)
+{
+    int activeSegs = constrain((happy * 20 + 99) / 100, 0, 20);
+    return activeSegs <= 2;
+}
 
 inline FaceExpression resolveFaceExpression(const String &state, int hunger, int happiness, int stage)
 {
     if (state == "EAT" || state == "PET" || state == "PLAY")
     {
         return EXPR_HAPPY;
+    }
+    if (isHungerLow2Grid(hunger) || isHappyLow2Grid(happiness))
+    {
+        return EXPR_SAD_TEARS;
     }
     if (hunger <= 25)
     {

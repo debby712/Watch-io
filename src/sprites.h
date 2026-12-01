@@ -135,6 +135,13 @@ inline void drawPixelPet16(int cx, int cy, const uint8_t sprite[16][16], int sca
     int startX = cx - (16 * scale) / 2;
     int startY = cy - (16 * scale) / 2;
 
+    uint16_t skinCol = canvas.color565(245, 198, 168);
+    uint16_t catWhiteCol = canvas.color565(255, 255, 255);
+    uint16_t catPinkCol = canvas.color565(255, 182, 193);
+    uint16_t catBlueEyeCol = canvas.color565(64, 164, 223);
+
+    bool isCat = (sprite == CAT_PIXEL_16);
+
     for (int y = 0; y < 16; y++)
     {
         for (int x = 0; x < 16; x++)
@@ -145,17 +152,26 @@ inline void drawPixelPet16(int cx, int cy, const uint8_t sprite[16][16], int sca
 
             uint16_t col = TFT_BLACK;
             if (px == 2)
-                col = mainCol;
+            {
+                col = isCat ? catWhiteCol : mainCol;
+            }
             else if (px == 3)
-                col = accentCol;
+            {
+                col = isCat ? catPinkCol : accentCol;
+            }
             else if (px == 4)
-                col = eyeHiCol;
+            {
+                col = isCat ? catBlueEyeCol : eyeHiCol;
+            }
+            else if (px == 5)
+            {
+                col = skinCol;
+            }
 
             canvas.fillRect(startX + x * scale, startY + y * scale, scale, scale, col);
         }
     }
 }
-
 inline void drawPixelSprite8(int cx, int cy, const uint8_t sprite[8][8], int scale,
                              uint16_t mainCol, uint16_t accentCol)
 {

@@ -112,7 +112,7 @@ LGFX_Sprite canvas(&tft);
 Preferences prefs;
 
 // ==========================================
-// 2. 頁面狀態、早晚 Pixel Art 背景陣列與共用全域變數
+// 2. 頁面狀態、早晚與 MENU Pixel Art 背景陣列與共用全域變數
 // ==========================================
 enum ScreenState
 {
@@ -120,10 +120,12 @@ enum ScreenState
   STATE_RENAME,
   STATE_LV_UI,
   STATE_MAIN,
+  STATE_STATS,
   STATE_ACTIONS,
   STATE_FEED_SELECT,
   STATE_ITEM_SELECT,
   STATE_PLAY_ITEM_SELECT,
+  STATE_PET_INFO,
   STATE_SETTINGS,
   STATE_VISIT
 };
@@ -131,6 +133,7 @@ ScreenState currentState = STATE_SELECT;
 
 #include "bg_morning.h"
 #include "bg_night.h"
+#include "bg_menu.h"
 
 #include "sprites.h"
 #include "ui_cards.h"
@@ -172,6 +175,22 @@ bool swipeHandled = false;
 int nameCharIdx = 0;
 const char nameCharset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
 
+// ==========================================
+// 統一垂直捲動列表參數（可視高度 186px）
+// ==========================================
+// static const int MENU_LIST_TOP = 38;
+// static const int MENU_LIST_BOTTOM = 224;
+// static const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP; // 186px
+// static const int MENU_ITEM_H = 48;
+// static const int MENU_ITEM_GAP = 4;
+// static const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP; // 52px (≈ 3.5 items)
+
+int menuScrollY = 0;
+bool menuDragging = false;
+int menuDragStartY = 0;
+int menuDragStartScrollY = 0;
+bool menuDidDrag = false;
+
 static lv_obj_t *hourHandObj = nullptr;
 static lv_obj_t *minHandObj = nullptr;
 static lv_obj_t *secHandObj = nullptr;
@@ -187,6 +206,13 @@ static int lastRenderedHunger = -1;
 static int lastRenderedHappy = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
+
+// 第一層（錶面、Main、Stats、Act）底部左右按鈕座標
+static const int NAV_BTN_Y = 232;
+static const int NAV_BTN_H = 36;
+static const int NAV_LEFT_X = 12;
+static const int NAV_RIGHT_X = 148;
+static const int NAV_BTN_W = 80;
 
 // ==========================================
 // 3. 函式原型宣告
@@ -218,11 +244,18 @@ void loadPet();
 void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
-void drawPageDots(int activeIdx, int yPos);
+int getMaxMenuScrollY(int itemCount);
+void resetMenuScroll();
+void drawMenuScrollBar(int itemCount);
+void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel);
+bool handleBottomNavTouch(uint16_t tx, uint16_t ty);
+void renderStatsPage();
 void renderActionsPage();
+void renderPetInfoPage();
 void renderSettingsPage();
 void renderUI();
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress);
+void handleScrollableItemClick(int hitIdx);
 void handleTouch();
 
 // ==========================================
@@ -478,31 +511,9 @@ void renderPetOnSquareLineScreen()
     return;
   }
 
-  // 1. 依時段在 canvas 畫出 240x280 Pixel Art 背景陣列（07:00-17:00 日間，其餘夜間）
   canvas.pushImage(0, 0, 240, 280, bgPtr);
-
-  // 2. 在同一張 canvas 上疊加狀態資訊與動物角色
-  canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(20, 12);
-  canvas.printf("%s $%d", myPet.name, myPet.coins);
-
-  canvas.setTextSize(1);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(20, 36);
-  canvas.printf("LV:%s  H:%d%%  HP:%d%%",
-                getStageLabel(myPet.type, myPet.stage), myPet.hunger, myPet.happiness);
-
-  drawPetCharacter(120, 152, myPet.type, currentAction, animFrame);
-
-  canvas.setTextSize(1);
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(18, 224);
-  canvas.print("-> CLOCK");
-  canvas.setCursor(154, 224);
-  canvas.print("MENU <-");
-
-  // 3. 整張合成畫面只呼叫一次 pushSprite 送到螢幕
+  drawPetCharacter(120, 174, myPet.type, currentAction, animFrame, 1.35f);
+  drawBottomNavButtons(true, "< CLOCK", true, "STATS >");
   canvas.pushSprite(0, 0);
 
   mainScreenDirty = false;
@@ -796,6 +807,7 @@ void resetPetData()
   petDistance = 0;
   nameCharIdx = 0;
   confirmResetPet = false;
+  resetMenuScroll();
 
   currentState = STATE_SELECT;
 }
@@ -806,6 +818,8 @@ void enterSleepMode()
     return;
   activePlayItem = 0;
   lastBoughtSlotIdx = -1;
+  menuDragging = false;
+  menuDidDrag = false;
   savePet();
   isSleeping = true;
   confirmResetPet = false;
@@ -829,106 +843,345 @@ void wakeUpFromSleep()
 }
 
 // ==========================================
-// 7. 畫面渲染
+// 7. 捲動輔助、畫面渲染與第一層底部左右按鈕
 // ==========================================
-void drawPageDots(int activeIdx, int yPos)
+// int getMaxMenuScrollY(int itemCount)
+// {
+//   if (itemCount <= 0)
+//     return 0;
+//   int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
+//   return max(0, totalH - MENU_LIST_H);
+// }
+
+void resetMenuScroll()
 {
-  int xs[3] = {104, 120, 136};
-  for (int i = 0; i < 3; i++)
+  menuScrollY = 0;
+  menuDragging = false;
+  menuDidDrag = false;
+}
+
+// void drawMenuScrollBar(int itemCount)
+// {
+//   int maxScroll = getMaxMenuScrollY(itemCount);
+//   if (maxScroll <= 0)
+//     return;
+
+//   int trackX = 232;
+//   int trackY = MENU_LIST_TOP + 2;
+//   int trackH = MENU_LIST_H - 4;
+//   int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
+//   int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
+
+//   canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
+//   canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
+// }
+
+void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel)
+{
+  uint16_t btnFill = tft.color565(24, 32, 48);
+  uint16_t btnBorder = tft.color565(120, 175, 225);
+
+  canvas.setTextSize(1);
+  if (showLeft && leftLabel != nullptr)
   {
-    canvas.fillCircle(xs[i], yPos, (i == activeIdx) ? 4 : 3, (i == activeIdx) ? TFT_WHITE : TFT_DARKGREY);
+    canvas.fillRoundRect(NAV_LEFT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnFill);
+    canvas.drawRoundRect(NAV_LEFT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnBorder);
+    canvas.setTextColor(TFT_WHITE);
+    canvas.setCursor(NAV_LEFT_X + 10, NAV_BTN_Y + 14);
+    canvas.print(leftLabel);
   }
+
+  if (showRight && rightLabel != nullptr)
+  {
+    canvas.fillRoundRect(NAV_RIGHT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnFill);
+    canvas.drawRoundRect(NAV_RIGHT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnBorder);
+    canvas.setTextColor(TFT_WHITE);
+    canvas.setCursor(NAV_RIGHT_X + 10, NAV_BTN_Y + 14);
+    canvas.print(rightLabel);
+  }
+}
+
+bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
+{
+  if ((int)ty < NAV_BTN_Y || (int)ty > NAV_BTN_Y + NAV_BTN_H)
+  {
+    return false;
+  }
+
+  bool hitLeft = ((int)tx >= NAV_LEFT_X && (int)tx <= NAV_LEFT_X + NAV_BTN_W);
+  bool hitRight = ((int)tx >= NAV_RIGHT_X && (int)tx <= NAV_RIGHT_X + NAV_BTN_W);
+
+  if (!hitLeft && !hitRight)
+  {
+    return false;
+  }
+
+  // 第一層只有：錶面 (STATE_LV_UI) <-> Main (STATE_MAIN) <-> Stats (STATE_STATS) <-> Act (STATE_ACTIONS)
+  if (currentState == STATE_MAIN)
+  {
+    if (hitLeft)
+    {
+      currentState = STATE_LV_UI;
+      if (ui_WatchScreen != nullptr)
+      {
+        lv_scr_load(ui_WatchScreen);
+        lv_obj_invalidate(ui_WatchScreen);
+      }
+      petDistance = 0;
+      return true;
+    }
+    if (hitRight)
+    {
+      currentState = STATE_STATS;
+      petDistance = 0;
+      return true;
+    }
+  }
+  else if (currentState == STATE_STATS)
+  {
+    if (hitLeft)
+    {
+      markMainScreenDirty();
+      currentState = STATE_MAIN;
+      return true;
+    }
+    if (hitRight)
+    {
+      resetMenuScroll();
+      currentState = STATE_ACTIONS;
+      return true;
+    }
+  }
+  else if (currentState == STATE_ACTIONS)
+  {
+    if (hitLeft)
+    {
+      resetMenuScroll();
+      currentState = STATE_STATS;
+      return true;
+    }
+    if (hitRight)
+    {
+      resetMenuScroll();
+      markMainScreenDirty();
+      currentState = STATE_MAIN;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static void drawPixelOnigiri(int x, int y, bool lit)
+{
+  uint16_t rice = lit ? TFT_WHITE : tft.color565(65, 85, 95);
+  uint16_t nori = lit ? tft.color565(225, 115, 35) : tft.color565(45, 55, 65);
+  uint16_t shadow = lit ? tft.color565(180, 215, 225) : tft.color565(35, 45, 55);
+
+  canvas.fillTriangle(x + 10, y + 1, x + 1, y + 19, x + 19, y + 19, rice);
+  canvas.fillRect(x + 2, y + 17, 16, 3, shadow);
+  canvas.fillRect(x + 7, y + 11, 6, 9, nori);
+}
+
+static void drawHappyRainbowBar(int x, int y, int w, int h, int happyPct)
+{
+  const int segments = 20;
+  int activeSegs = constrain((happyPct * segments + 99) / 100, 0, segments);
+  int gap = 2;
+  int segW = max(2, (w - gap * (segments - 1)) / segments);
+
+  for (int i = 0; i < segments; i++)
+  {
+    int sx = x + i * (segW + gap);
+    if (i < activeSegs)
+    {
+      float t = (float)i / (float)(segments - 1);
+      uint8_t r = (uint8_t)(constrain((t < 0.4f ? 20.0f : (t - 0.4f) / 0.6f * 235.0f + 20.0f), 0.0f, 255.0f));
+      uint8_t g = (uint8_t)(constrain((t < 0.5f ? 80.0f + (t / 0.5f) * 165.0f : 245.0f - ((t - 0.5f) / 0.5f) * 185.0f), 0.0f, 255.0f));
+      uint8_t b = (uint8_t)(constrain((t < 0.35f ? 235.0f - (t / 0.35f) * 160.0f : (t > 0.65f ? 75.0f + ((t - 0.65f) / 0.35f) * 145.0f : 65.0f)), 0.0f, 255.0f));
+      canvas.fillRect(sx, y, segW, h, tft.color565(r, g, b));
+    }
+    else
+    {
+      canvas.fillRect(sx, y, segW, h, tft.color565(35, 48, 62));
+    }
+  }
+}
+
+void renderStatsPage()
+{
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
+
+  uint16_t frameCyan = tft.color565(45, 210, 225);
+  uint16_t innerDark = tft.color565(10, 24, 38);
+
+  canvas.fillRoundRect(10, 8, 96, 22, 6, innerDark);
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(14, 11);
+  canvas.print("HUNGER");
+
+  canvas.fillRoundRect(12, 32, 216, 44, 10, frameCyan);
+  canvas.fillRoundRect(16, 36, 208, 36, 8, innerDark);
+
+  int litRice = constrain((myPet.hunger * 6 + 99) / 100, 0, 6);
+  for (int i = 0; i < 6; i++)
+  {
+    drawPixelOnigiri(22 + i * 33, 43, i < litRice);
+  }
+
+  canvas.fillRoundRect(10, 86, 86, 22, 6, innerDark);
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(14, 89);
+  canvas.print("HAPPY");
+
+  canvas.fillRoundRect(12, 110, 216, 44, 10, frameCyan);
+  canvas.fillRoundRect(16, 114, 208, 36, 8, innerDark);
+  drawHappyRainbowBar(22, 120, 196, 24, myPet.happiness);
+
+  canvas.fillRoundRect(12, 168, 216, 48, 12, frameCyan);
+  canvas.fillRoundRect(16, 172, 208, 40, 10, innerDark);
+
+  canvas.setTextSize(3);
+  canvas.setTextColor(frameCyan);
+  canvas.setCursor(26, 181);
+  canvas.printf("$%d", myPet.coins);
+
+  drawBottomNavButtons(true, "< MAIN", true, "ACT >");
 }
 
 void renderActionsPage()
 {
-  canvas.fillScreen(tft.color565(26, 31, 42));
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
+  canvas.fillRoundRect(36, 6, 168, 26, 8, tft.color565(14, 20, 32));
   canvas.setTextColor(TFT_CYAN);
   canvas.setTextSize(2);
-  canvas.setCursor(56, 12);
+  canvas.setCursor(56, 11);
   canvas.print("ACTIONS");
 
-  canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setTextSize(1);
-  canvas.setCursor(16, 34);
-  canvas.printf("%s [%s] H:%d%% <3:%d%%",
-                myPet.name, getStageLabel(myPet.type, myPet.stage),
-                myPet.hunger, myPet.happiness);
+  const int itemCount = 6;
+  const char *labels[itemCount] = {
+      "FEED",
+      (myPet.type == 2) ? "WORKOUT" : "PLAY",
+      "ITEM",
+      "VISIT",
+      "PET INFO",
+      "SETTING"};
+  uint16_t colors[itemCount] = {
+      tft.color565(210, 110, 40),
+      tft.color565(60, 150, 90),
+      tft.color565(155, 95, 195),
+      tft.color565(60, 110, 200),
+      tft.color565(45, 145, 165),
+      tft.color565(75, 85, 115)};
 
-  canvas.fillRoundRect(25, 48, 190, 36, 10, tft.color565(210, 110, 40));
-  canvas.setTextColor(TFT_WHITE);
+  menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(itemCount));
+
+  canvas.setClipRect(16, MENU_LIST_TOP, 208, MENU_LIST_H);
   canvas.setTextSize(2);
-  canvas.setCursor(92, 58);
-  canvas.print("FEED");
+  canvas.setTextColor(TFT_WHITE);
 
-  canvas.fillRoundRect(25, 90, 190, 36, 10, tft.color565(60, 150, 90));
-  if (myPet.type == 2)
+  for (int i = 0; i < itemCount; i++)
   {
-    canvas.setCursor(74, 100);
-    canvas.print("WORKOUT");
+    int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
+    if (iy + MENU_ITEM_H < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM)
+      continue;
+
+    canvas.fillRoundRect(22, iy, 196, MENU_ITEM_H, 10, colors[i]);
+    canvas.drawRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(220, 235, 255));
+
+    int textW = (int)strlen(labels[i]) * 12;
+    canvas.setCursor(22 + (196 - textW) / 2, iy + 16);
+    canvas.print(labels[i]);
   }
-  else
-  {
-    canvas.setCursor(92, 100);
-    canvas.print("PLAY");
-  }
+  canvas.clearClipRect();
 
-  canvas.fillRoundRect(25, 132, 190, 36, 10, tft.color565(155, 95, 195));
-  canvas.setCursor(92, 142);
-  canvas.print("ITEM");
+  drawMenuScrollBar(itemCount);
+  drawBottomNavButtons(true, "< STATS", true, "MAIN >");
+}
 
-  canvas.fillRoundRect(25, 174, 190, 36, 10, tft.color565(60, 110, 200));
-  canvas.setCursor(86, 184);
-  canvas.print("VISIT");
+void renderPetInfoPage()
+{
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
+  canvas.fillRoundRect(24, 14, 192, 32, 8, tft.color565(14, 20, 32));
+  canvas.setTextColor(TFT_CYAN);
+  canvas.setTextSize(2);
+  canvas.setCursor(52, 21);
+  canvas.print("PET INFO");
+
+  canvas.fillRoundRect(16, 62, 208, 62, 10, tft.color565(14, 24, 38));
+  canvas.drawRoundRect(16, 62, 208, 62, 10, tft.color565(45, 210, 225));
   canvas.setTextSize(1);
-  canvas.setTextColor(tft.color565(150, 170, 200));
-  canvas.setCursor(16, 224);
-  canvas.print("-> MAIN");
-  canvas.setCursor(132, 224);
-  canvas.print("SETTING <-");
+  canvas.setTextColor(TFT_LIGHTGREY);
+  canvas.setCursor(26, 74);
+  canvas.print("PET NAME");
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(26, 94);
+  canvas.print(myPet.name);
 
-  drawPageDots(2, 252);
+  canvas.fillRoundRect(16, 138, 208, 62, 10, tft.color565(14, 24, 38));
+  canvas.drawRoundRect(16, 138, 208, 62, 10, tft.color565(45, 210, 225));
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_LIGHTGREY);
+  canvas.setCursor(26, 150);
+  canvas.print("STAGE");
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_YELLOW);
+  canvas.setCursor(26, 170);
+  canvas.printf("%s (%d/%d)", getStageLabel(myPet.type, myPet.stage), myPet.stage, MAX_STAGE);
+
+  canvas.fillRoundRect(60, 222, 120, 38, 10, tft.color565(140, 45, 55));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(92, 233);
+  canvas.print("BACK");
 }
 
 void renderSettingsPage()
 {
-  canvas.fillScreen(tft.color565(22, 26, 36));
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
+  canvas.fillRoundRect(24, 10, 192, 30, 8, tft.color565(14, 20, 32));
   canvas.setTextColor(TFT_CYAN);
   canvas.setTextSize(2);
-  canvas.setCursor(52, 12);
+  canvas.setCursor(52, 16);
   canvas.print("SETTINGS");
 
-  canvas.drawRoundRect(16, 42, 208, 64, 8, tft.color565(65, 75, 105));
+  canvas.fillRoundRect(16, 48, 208, 56, 8, tft.color565(14, 24, 38));
+  canvas.drawRoundRect(16, 48, 208, 56, 8, tft.color565(65, 95, 125));
   canvas.setTextSize(1);
   canvas.setTextColor(timeSynced ? TFT_GREEN : TFT_YELLOW);
-  canvas.setCursor(26, 54);
+  canvas.setCursor(26, 58);
   canvas.printf("%s", wifiStatusMsg.c_str());
 
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
   canvas.setTextColor(TFT_CYAN);
-  canvas.setCursor(26, 74);
+  canvas.setCursor(26, 78);
   canvas.printf("NOW %02d:%02d (%s)", hh, mm, (hh >= 7 && hh < 17) ? "MORNING" : "NIGHT");
 
-  canvas.fillRoundRect(16, 122, 208, 42, 8, tft.color565(35, 125, 110));
+  canvas.fillRoundRect(16, 114, 208, 38, 8, tft.color565(35, 125, 110));
   canvas.setTextColor(TFT_WHITE);
   canvas.setTextSize(1);
-  canvas.setCursor(50, 139);
+  canvas.setCursor(50, 128);
   canvas.print("SYNC WIFI TIME (UTC+8)");
 
   uint16_t resetCol = confirmResetPet ? TFT_RED : tft.color565(140, 45, 55);
-  canvas.fillRoundRect(16, 178, 208, 38, 8, resetCol);
+  canvas.fillRoundRect(16, 162, 208, 36, 8, resetCol);
   canvas.setTextColor(TFT_WHITE);
   canvas.setTextSize(1);
-  canvas.setCursor(confirmResetPet ? 64 : 84, 193);
+  canvas.setCursor(confirmResetPet ? 64 : 84, 175);
   canvas.print(confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET");
 
-  canvas.setTextColor(tft.color565(150, 170, 200));
-  canvas.setCursor(16, 234);
-  canvas.print("-> SWIPE RIGHT BACK TO ACTIONS");
+  canvas.fillRoundRect(60, 216, 120, 38, 10, tft.color565(42, 54, 76));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(92, 227);
+  canvas.print("BACK");
 }
 
 void renderUI()
@@ -939,6 +1192,12 @@ void renderUI()
     return;
   }
 
+  if (currentState == STATE_STATS)
+  {
+    renderStatsPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
   if (currentState == STATE_ACTIONS)
   {
     renderActionsPage();
@@ -963,6 +1222,12 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
+  if (currentState == STATE_PET_INFO)
+  {
+    renderPetInfoPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
   if (currentState == STATE_SETTINGS)
   {
     renderSettingsPage();
@@ -970,7 +1235,7 @@ void renderUI()
     return;
   }
 
-  canvas.fillScreen(tft.color565(30, 34, 45));
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
   if (currentState == STATE_SELECT)
   {
@@ -1021,14 +1286,16 @@ void renderUI()
   }
   else if (currentState == STATE_VISIT)
   {
+    canvas.fillRoundRect(36, 14, 168, 30, 8, tft.color565(14, 20, 32));
     canvas.setTextColor(TFT_CYAN);
     canvas.setTextSize(2);
-    canvas.setCursor(35, 20);
+    canvas.setCursor(86, 20);
     canvas.print("VISIT");
 
+    canvas.fillRoundRect(24, 118, 192, 24, 6, tft.color565(14, 20, 32));
     canvas.setTextSize(1);
     canvas.setTextColor(TFT_LIGHTGREY);
-    canvas.setCursor(42, 130);
+    canvas.setCursor(42, 126);
     canvas.print("BLE disabled in Wi-Fi mode");
     drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
 
@@ -1043,14 +1310,22 @@ void renderUI()
 }
 
 // ==========================================
-// 8. 觸控手勢與各頁面操作
+// 8. 觸控手勢、捲動列表與各頁面操作
 // ==========================================
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 {
   if (!isNewPress)
     return;
 
-  if (ty >= 178 && ty <= 216 && tx >= 16 && tx <= 224)
+  if (ty >= 216 && ty <= 254 && tx >= 60 && tx <= 180)
+  {
+    confirmResetPet = false;
+    resetMenuScroll();
+    currentState = STATE_ACTIONS;
+    return;
+  }
+
+  if (ty >= 162 && ty <= 198 && tx >= 16 && tx <= 224)
   {
     if (!confirmResetPet)
     {
@@ -1065,10 +1340,109 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  if (ty >= 122 && ty <= 164 && tx >= 16 && tx <= 224)
+  if (ty >= 114 && ty <= 152 && tx >= 16 && tx <= 224)
   {
     syncTimeByWiFi();
     lastActivityTime = millis();
+  }
+}
+
+void handleScrollableItemClick(int hitIdx)
+{
+  if (currentState == STATE_ACTIONS)
+  {
+    switch (hitIdx)
+    {
+    case 0:
+      resetMenuScroll();
+      currentState = STATE_FEED_SELECT;
+      break;
+    case 1:
+      if (countBagItems() > 0)
+      {
+        resetMenuScroll();
+        currentState = STATE_PLAY_ITEM_SELECT;
+      }
+      else
+      {
+        resetMenuScroll();
+        startPlayOrWorkout(0);
+      }
+      break;
+    case 2:
+      lastBoughtSlotIdx = -1;
+      resetMenuScroll();
+      currentState = STATE_ITEM_SELECT;
+      break;
+    case 3:
+      resetMenuScroll();
+      currentState = STATE_VISIT;
+      friendFound = false;
+      break;
+    case 4:
+      resetMenuScroll();
+      currentState = STATE_PET_INFO;
+      break;
+    case 5:
+      confirmResetPet = false;
+      resetMenuScroll();
+      currentState = STATE_SETTINGS;
+      break;
+    default:
+      break;
+    }
+  }
+  else if (currentState == STATE_FEED_SELECT)
+  {
+    bool isHuman = (myPet.type == 2);
+    int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
+    int validFoods[2];
+    int validCount = 0;
+    for (int i = 0; i < 2; i++)
+    {
+      if (myPet.foodQty[foodIds[i]] > 0)
+      {
+        validFoods[validCount++] = foodIds[i];
+      }
+    }
+    if (hitIdx >= 0 && hitIdx < validCount)
+    {
+      int fid = validFoods[hitIdx];
+      myPet.foodQty[fid]--;
+      selectedFoodType = fid;
+      myPet.hunger = min(100, myPet.hunger + getFoodHungerGain(fid));
+      myPet.happiness = min(100, myPet.happiness + getFoodHappyGain(fid));
+      currentAction = "EAT";
+      actionEndTime = millis() + 3000;
+      lastAnimTime = millis();
+      animFrame = 0;
+      resetMenuScroll();
+      savePet();
+      markMainScreenDirty();
+      currentState = STATE_MAIN;
+    }
+  }
+  else if (currentState == STATE_PLAY_ITEM_SELECT)
+  {
+    int bagIds[MAX_BAG_ITEMS];
+    int bagCount = 0;
+    for (int i = 0; i < MAX_BAG_ITEMS; i++)
+    {
+      if (myPet.bagItems[i] > 0)
+      {
+        bagIds[bagCount++] = myPet.bagItems[i];
+      }
+    }
+    if (hitIdx >= 0 && hitIdx < bagCount)
+    {
+      resetMenuScroll();
+      startPlayOrWorkout(bagIds[hitIdx]);
+    }
+    else if (hitIdx == bagCount)
+    {
+      resetMenuScroll();
+      startPlayOrWorkout(0);
+    }
   }
 }
 
@@ -1101,6 +1475,43 @@ void handleTouch()
       touchStartX = tx;
       touchStartY = ty;
       swipeHandled = false;
+      menuDragging = false;
+      menuDidDrag = false;
+
+      // 第一層頁面先檢查底部左右按鈕
+      if ((currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
+          handleBottomNavTouch(tx, ty))
+      {
+        swipeHandled = true;
+        return;
+      }
+
+      // 2.5 Row Grid 商店捲動起點
+      if (currentState == STATE_ITEM_SELECT && (int)ty >= SHOP_GRID_TOP && (int)ty <= SHOP_GRID_BOTTOM)
+      {
+        menuDragging = true;
+        menuDragStartY = ty;
+        menuDragStartScrollY = menuScrollY;
+        menuDidDrag = false;
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
+
+      // 單欄列表捲動起點
+      if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
+          (int)ty >= MENU_LIST_TOP && (int)ty <= MENU_LIST_BOTTOM)
+      {
+        menuDragging = true;
+        menuDragStartY = ty;
+        menuDragStartScrollY = menuScrollY;
+        menuDidDrag = false;
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
 
       if (currentState == STATE_SELECT)
       {
@@ -1141,83 +1552,126 @@ void handleTouch()
           currentState = STATE_MAIN;
         }
       }
-      else if (currentState == STATE_MAIN)
+      else if (currentState == STATE_PET_INFO)
       {
-        if (ty < 45)
+        if (ty >= 222 && ty <= 260 && tx >= 60 && tx <= 180)
         {
-          nameCharIdx = 0;
-          currentState = STATE_RENAME;
-        }
-      }
-      else if (currentState == STATE_ACTIONS)
-      {
-        if (tx > 25 && tx < 215)
-        {
-          if (ty > 48 && ty < 84)
-          {
-            currentState = STATE_FEED_SELECT;
-          }
-          else if (ty > 90 && ty < 126)
-          {
-            if (countBagItems() > 0)
-            {
-              currentState = STATE_PLAY_ITEM_SELECT;
-            }
-            else
-            {
-              startPlayOrWorkout(0);
-            }
-          }
-          else if (ty > 132 && ty < 168)
-          {
-            lastBoughtSlotIdx = -1;
-            currentState = STATE_ITEM_SELECT;
-          }
-          else if (ty > 174 && ty < 210)
-          {
-            currentState = STATE_VISIT;
-            friendFound = false;
-          }
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
         }
       }
       else if (currentState == STATE_FEED_SELECT)
       {
-        bool isHuman = (myPet.type == 2);
-        int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
-
-        if (tx > 18 && tx < 222)
+        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
         {
-          int shown = 0;
-          for (int i = 0; i < 2; i++)
-          {
-            int fid = foodIds[i];
-            if (myPet.foodQty[fid] <= 0)
-              continue;
-            int by = 56 + shown * 68;
-            if (ty > by && ty < by + 48)
-            {
-              myPet.foodQty[fid]--;
-              selectedFoodType = fid;
-              myPet.hunger = min(100, myPet.hunger + getFoodHungerGain(fid));
-              myPet.happiness = min(100, myPet.happiness + getFoodHappyGain(fid));
-              currentAction = "EAT";
-              actionEndTime = millis() + 3000;
-              lastAnimTime = millis();
-              animFrame = 0;
-              savePet();
-              markMainScreenDirty();
-              currentState = STATE_MAIN;
-              return;
-            }
-            shown++;
-          }
-        }
-        if (ty > 210 && ty < 258)
-        {
+          resetMenuScroll();
           currentState = STATE_ACTIONS;
         }
       }
       else if (currentState == STATE_ITEM_SELECT)
+      {
+        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
+        {
+          lastBoughtSlotIdx = -1;
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
+        }
+      }
+      else if (currentState == STATE_PLAY_ITEM_SELECT)
+      {
+        if (ty >= 232 && ty <= 268 && tx >= 60 && tx <= 180)
+        {
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
+        }
+      }
+      else if (currentState == STATE_SETTINGS)
+      {
+        handleSettingsTouch(tx, ty, true);
+      }
+      else if (currentState == STATE_VISIT)
+      {
+        if (ty > 215)
+        {
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
+        }
+      }
+    }
+    else
+    {
+      if (menuDragging)
+      {
+        int dyDrag = (int)ty - menuDragStartY;
+        if (abs(dyDrag) > 6)
+        {
+          menuDidDrag = true;
+          int maxS = 0;
+          if (currentState == STATE_ITEM_SELECT)
+          {
+            maxS = getShopMaxScrollY(2);
+          }
+          else if (currentState == STATE_ACTIONS)
+          {
+            maxS = getMaxMenuScrollY(6);
+          }
+          else if (currentState == STATE_FEED_SELECT)
+          {
+            bool isHuman = (myPet.type == 2);
+            int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
+            int cnt = 0;
+            for (int i = 0; i < 2; i++)
+            {
+              if (myPet.foodQty[foodIds[i]] > 0)
+                cnt++;
+            }
+            maxS = getMaxMenuScrollY(cnt);
+          }
+          else if (currentState == STATE_PLAY_ITEM_SELECT)
+          {
+            maxS = getMaxMenuScrollY(countBagItems() + 1);
+          }
+          menuScrollY = constrain(menuDragStartScrollY - dyDrag, 0, maxS);
+        }
+      }
+      else
+      {
+        int dx = (int)tx - (int)touchStartX;
+        int dy = (int)ty - (int)touchStartY;
+
+        // 僅保留錶面（STATE_LV_UI）往左滑回 STATE_MAIN
+        if (!swipeHandled && abs(dx) > 45 && abs(dx) > abs(dy) * 1.2)
+        {
+          if (dx < 0 && currentState == STATE_LV_UI)
+          {
+            markMainScreenDirty();
+            currentState = STATE_MAIN;
+            swipeHandled = true;
+          }
+        }
+        else if (!swipeHandled && currentState == STATE_MAIN && ty > 60 && ty < 225)
+        {
+          int dist = abs((int)tx - (int)lastTouchX) + abs((int)ty - (int)lastTouchY);
+          petDistance += dist;
+          if (petDistance > 95)
+          {
+            petDistance = 0;
+            myPet.happiness = min(100, myPet.happiness + 5);
+            currentAction = "PET";
+            actionEndTime = millis() + 1200;
+            savePet();
+          }
+        }
+      }
+    }
+    lastTouchX = tx;
+    lastTouchY = ty;
+  }
+  else
+  {
+    if (menuDragging && !menuDidDrag)
+    {
+      if (currentState == STATE_ITEM_SELECT)
       {
         ShopCardEntry entries[4];
         buildShopEntries(entries);
@@ -1227,9 +1681,9 @@ void handleTouch()
           int col = i % 2;
           int row = i / 2;
           int x0 = SHOP_COL_X[col];
-          int y0 = SHOP_ROW_Y[row];
-          if ((int)tx >= x0 && (int)tx <= x0 + SHOP_CARD_W &&
-              (int)ty >= y0 && (int)ty <= y0 + SHOP_CARD_H)
+          int y0 = SHOP_GRID_TOP + row * SHOP_ROW_STEP - menuScrollY;
+          if ((int)lastTouchX >= x0 && (int)lastTouchX <= x0 + SHOP_CARD_W &&
+              (int)lastTouchY >= y0 && (int)lastTouchY <= y0 + SHOP_CARD_H)
           {
             if (entries[i].kind == 1)
             {
@@ -1256,131 +1710,25 @@ void handleTouch()
                 savePet();
               }
             }
-            return;
+            break;
           }
         }
-
-        if (ty >= 220 && ty <= 268)
-        {
-          lastBoughtSlotIdx = -1;
-          currentState = STATE_ACTIONS;
-        }
       }
-      else if (currentState == STATE_PLAY_ITEM_SELECT)
+      else if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
+               (int)lastTouchY >= MENU_LIST_TOP && (int)lastTouchY <= MENU_LIST_BOTTOM &&
+               (int)lastTouchX >= 22 && (int)lastTouchX <= 218)
       {
-        if (tx > 18 && tx < 222)
+        int contentY = (int)lastTouchY - MENU_LIST_TOP + menuScrollY;
+        int hitIdx = contentY / MENU_ITEM_STEP;
+        int offsetInItem = contentY % MENU_ITEM_STEP;
+        if (hitIdx >= 0 && offsetInItem <= MENU_ITEM_H)
         {
-          int row = 0;
-          for (int i = 0; i < MAX_BAG_ITEMS; i++)
-          {
-            int id = myPet.bagItems[i];
-            if (id <= 0)
-              continue;
-            int by = 44 + row * 38;
-            if (ty > by && ty < by + 32)
-            {
-              startPlayOrWorkout(id);
-              return;
-            }
-            row++;
-          }
-          if (ty > 176 && ty < 212)
-          {
-            startPlayOrWorkout(0);
-            return;
-          }
-        }
-        if (ty > 214 && ty < 260)
-        {
-          currentState = STATE_ACTIONS;
-        }
-      }
-      else if (currentState == STATE_SETTINGS)
-      {
-        handleSettingsTouch(tx, ty, true);
-      }
-      else if (currentState == STATE_VISIT)
-      {
-        if (ty > 215)
-        {
-          currentState = STATE_ACTIONS;
+          handleScrollableItemClick(hitIdx);
         }
       }
     }
-    else
-    {
-      int dx = (int)tx - (int)touchStartX;
-      int dy = (int)ty - (int)touchStartY;
-
-      if (!swipeHandled && abs(dx) > 45 && abs(dx) > abs(dy) * 1.2)
-      {
-        if (dx > 0)
-        {
-          if (currentState == STATE_MAIN)
-          {
-            currentState = STATE_LV_UI;
-            if (ui_WatchScreen != nullptr)
-            {
-              lv_scr_load(ui_WatchScreen);
-              lv_obj_invalidate(ui_WatchScreen);
-            }
-            swipeHandled = true;
-            petDistance = 0;
-          }
-          else if (currentState == STATE_ACTIONS)
-          {
-            markMainScreenDirty();
-            currentState = STATE_MAIN;
-            swipeHandled = true;
-          }
-          else if (currentState == STATE_SETTINGS)
-          {
-            confirmResetPet = false;
-            currentState = STATE_ACTIONS;
-            swipeHandled = true;
-          }
-        }
-        else if (dx < 0)
-        {
-          if (currentState == STATE_MAIN)
-          {
-            currentState = STATE_ACTIONS;
-            swipeHandled = true;
-            petDistance = 0;
-          }
-          else if (currentState == STATE_ACTIONS)
-          {
-            currentState = STATE_SETTINGS;
-            confirmResetPet = false;
-            swipeHandled = true;
-          }
-          else if (currentState == STATE_LV_UI)
-          {
-            markMainScreenDirty();
-            currentState = STATE_MAIN;
-            swipeHandled = true;
-          }
-        }
-      }
-      else if (!swipeHandled && currentState == STATE_MAIN && ty > 75 && ty < 205)
-      {
-        int dist = abs((int)tx - (int)lastTouchX) + abs((int)ty - (int)lastTouchY);
-        petDistance += dist;
-        if (petDistance > 95)
-        {
-          petDistance = 0;
-          myPet.happiness = min(100, myPet.happiness + 5);
-          currentAction = "PET";
-          actionEndTime = millis() + 1200;
-          savePet();
-        }
-      }
-    }
-    lastTouchX = tx;
-    lastTouchY = ty;
-  }
-  else
-  {
+    menuDragging = false;
+    menuDidDrag = false;
     swipeHandled = false;
   }
   wasTouching = touching;

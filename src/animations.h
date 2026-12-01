@@ -55,75 +55,108 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame)
 
 // 依型態與表情繪製臉部表情細節（覆蓋在 16x16 公仔臉部區域）
 inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
-                                       FaceExpression expr, int scale, int frame)
+                                       FaceExpression expr, float scale, int frame)
 {
-    int topY = cy - (16 * scale) / 2;
-    int leftEyeX = cx - 3 * scale;
-    int rightEyeX = cx + 3 * scale;
-    int eyeY = topY + 5 * scale;
-    int mouthY = topY + 9 * scale;
+    // 貓貓在常態下直接保留 CAT_PIXEL_16 內建的藍眼與粉紅鼻/腮紅
+    if (type == 0 && expr == EXPR_NORMAL)
+    {
+        return;
+    }
 
-    // 遮罩原本 16x16 的眼睛與嘴巴區塊
-    uint16_t faceBg = getStageVisualStyle(type, stage).mainCol;
-    canvas.fillRect(leftEyeX - scale, eyeY - scale, scale * 2, scale * 2, faceBg);
-    canvas.fillRect(rightEyeX - scale, eyeY - scale, scale * 2, scale * 2, faceBg);
-    canvas.fillRect(cx - scale * 2, mouthY - scale / 2, scale * 4, scale * 2, faceBg);
+    int sInt = max(1, (int)lroundf(scale));
+    int topY = cy - (int)lroundf((16.0f * scale) / 2.0f);
+    int leftEyeX = cx - (int)lroundf(3.0f * scale);
+    int rightEyeX = cx + (int)lroundf(3.0f * scale);
+    int eyeY = topY + (int)lroundf(5.0f * scale);
+    int mouthY = topY + (int)lroundf(9.0f * scale);
+
+    // 遮罩原本 16x16 的眼睛與嘴巴區塊（白貓維持純白底）
+    uint16_t faceBg = (type == 0) ? TFT_WHITE : getStageVisualStyle(type, stage).mainCol;
+    canvas.fillRect(leftEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 2, faceBg);
+    canvas.fillRect(rightEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 2, faceBg);
+    canvas.fillRect(cx - sInt * 2, mouthY - max(1, sInt / 2), sInt * 4, sInt * 2, faceBg);
 
     if (expr == EXPR_HAPPY)
     {
         // 笑眼弧線（^ ^）
-        canvas.fillRect(leftEyeX - scale / 2, eyeY - scale / 2, scale, scale / 2 + 1, TFT_BLACK);
-        canvas.fillRect(rightEyeX - scale / 2, eyeY - scale / 2, scale, scale / 2 + 1, TFT_BLACK);
+        canvas.fillRect(leftEyeX - max(1, sInt / 2), eyeY - max(1, sInt / 2), sInt, max(1, sInt / 2 + 1), TFT_BLACK);
+        canvas.fillRect(rightEyeX - max(1, sInt / 2), eyeY - max(1, sInt / 2), sInt, max(1, sInt / 2 + 1), TFT_BLACK);
         // 腮紅
-        canvas.fillRect(leftEyeX - scale, eyeY + scale, scale, scale / 2 + 1, canvas.color565(255, 130, 150));
-        canvas.fillRect(rightEyeX, eyeY + scale, scale, scale / 2 + 1, canvas.color565(255, 130, 150));
+        canvas.fillRect(leftEyeX - sInt, eyeY + sInt, sInt, max(1, sInt / 2 + 1), canvas.color565(255, 130, 150));
+        canvas.fillRect(rightEyeX, eyeY + sInt, sInt, max(1, sInt / 2 + 1), canvas.color565(255, 130, 150));
         // 開口笑
-        canvas.fillRoundRect(cx - scale, mouthY, scale * 2, scale, 2, TFT_BLACK);
+        canvas.fillRoundRect(cx - sInt, mouthY, sInt * 2, sInt, 2, TFT_BLACK);
     }
     else if (expr == EXPR_HUNGRY)
     {
         // 肚子餓：圓睜大眼 + 波浪嘴
-        canvas.fillCircle(leftEyeX, eyeY, max(2, scale / 2 + 1), TFT_BLACK);
-        canvas.fillCircle(rightEyeX, eyeY, max(2, scale / 2 + 1), TFT_BLACK);
+        canvas.fillCircle(leftEyeX, eyeY, max(2, sInt / 2 + 1), TFT_BLACK);
+        canvas.fillCircle(rightEyeX, eyeY, max(2, sInt / 2 + 1), TFT_BLACK);
         int wave = (frame % 2 == 0) ? -1 : 1;
-        canvas.drawLine(cx - scale, mouthY, cx, mouthY + wave, TFT_BLACK);
-        canvas.drawLine(cx, mouthY + wave, cx + scale, mouthY - wave, TFT_BLACK);
+        canvas.drawLine(cx - sInt, mouthY, cx, mouthY + wave, TFT_BLACK);
+        canvas.drawLine(cx, mouthY + wave, cx + sInt, mouthY - wave, TFT_BLACK);
     }
     else if (expr == EXPR_TIRED)
     {
         // 老年/疲憊：安穩半閉眼
-        canvas.fillRect(leftEyeX - scale / 2, eyeY, scale, max(2, scale / 2), TFT_BLACK);
-        canvas.fillRect(rightEyeX - scale / 2, eyeY, scale, max(2, scale / 2), TFT_BLACK);
-        canvas.drawLine(cx - scale / 2, mouthY + scale / 2, cx + scale / 2, mouthY + scale / 2, TFT_BLACK);
+        canvas.fillRect(leftEyeX - max(1, sInt / 2), eyeY, sInt, max(2, sInt / 2), TFT_BLACK);
+        canvas.fillRect(rightEyeX - max(1, sInt / 2), eyeY, sInt, max(2, sInt / 2), TFT_BLACK);
+        canvas.drawLine(cx - max(1, sInt / 2), mouthY + max(1, sInt / 2),
+                        cx + max(1, sInt / 2), mouthY + max(1, sInt / 2), TFT_BLACK);
+    }
+    else if (expr == EXPR_SAD_TEARS)
+    {
+        // 擴大遮罩下方眼淚軌跡區域
+        canvas.fillRect(leftEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 3, faceBg);
+        canvas.fillRect(rightEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 3, faceBg);
+
+        // 委屈眉與下垂眼
+        canvas.drawLine(leftEyeX - max(1, sInt / 2), eyeY - sInt,
+                        leftEyeX + max(1, sInt / 2), eyeY - max(1, sInt / 2), TFT_BLACK);
+        canvas.drawLine(rightEyeX - max(1, sInt / 2), eyeY - max(1, sInt / 2),
+                        rightEyeX + max(1, sInt / 2), eyeY - sInt, TFT_BLACK);
+
+        canvas.fillCircle(leftEyeX, eyeY, max(2, sInt / 2), TFT_BLACK);
+        canvas.fillCircle(rightEyeX, eyeY, max(2, sInt / 2), TFT_BLACK);
+
+        // 眼淚隨 frame 往下滴落
+        int tearDrop = (frame % 2 == 0) ? 0 : max(2, sInt / 2 + 1);
+        uint16_t tearCol = TFT_CYAN;
+        canvas.fillRect(leftEyeX - max(1, sInt / 2), eyeY + max(2, sInt / 2) + tearDrop,
+                        max(2, sInt / 2 + 1), max(3, sInt), tearCol);
+        canvas.fillRect(rightEyeX, eyeY + max(2, sInt / 2) + tearDrop,
+                        max(2, sInt / 2 + 1), max(3, sInt), tearCol);
+
+        // 傷心下垂嘴
+        canvas.drawLine(cx - max(1, sInt / 2), mouthY + max(1, sInt / 2), cx, mouthY, TFT_BLACK);
+        canvas.drawLine(cx, mouthY, cx + max(1, sInt / 2), mouthY + max(1, sInt / 2), TFT_BLACK);
     }
     else
     {
-        // 依型態微調常態眼神與嘴角
         int s = constrain(stage, 0, MAX_STAGE);
         if (type == 2)
         {
-            // 人類：隨壯碩度加強眉線角度
             int browTilt = (s >= 3) ? -2 : 0;
-            canvas.drawLine(leftEyeX - scale / 2, eyeY - scale + browTilt,
-                            leftEyeX + scale / 2, eyeY - scale, TFT_BLACK);
-            canvas.drawLine(rightEyeX - scale / 2, eyeY - scale,
-                            rightEyeX + scale / 2, eyeY - scale + browTilt, TFT_BLACK);
+            canvas.drawLine(leftEyeX - max(1, sInt / 2), eyeY - sInt + browTilt,
+                            leftEyeX + max(1, sInt / 2), eyeY - sInt, TFT_BLACK);
+            canvas.drawLine(rightEyeX - max(1, sInt / 2), eyeY - sInt,
+                            rightEyeX + max(1, sInt / 2), eyeY - sInt + browTilt, TFT_BLACK);
         }
         else if (s == 0)
         {
-            // BB：大眼亮點
-            canvas.fillCircle(leftEyeX, eyeY, max(2, scale / 2 + 1), TFT_BLACK);
-            canvas.fillCircle(rightEyeX, eyeY, max(2, scale / 2 + 1), TFT_BLACK);
+            canvas.fillCircle(leftEyeX, eyeY, max(2, sInt / 2 + 1), TFT_BLACK);
+            canvas.fillCircle(rightEyeX, eyeY, max(2, sInt / 2 + 1), TFT_BLACK);
             canvas.drawPixel(leftEyeX - 1, eyeY - 1, TFT_WHITE);
             canvas.drawPixel(rightEyeX - 1, eyeY - 1, TFT_WHITE);
         }
-        canvas.fillCircle(leftEyeX, eyeY, max(2, scale / 2), TFT_BLACK);
-        canvas.fillCircle(rightEyeX, eyeY, max(2, scale / 2), TFT_BLACK);
-        canvas.drawLine(cx - scale / 2, mouthY + scale / 2, cx + scale / 2, mouthY + scale / 2, TFT_BLACK);
+        canvas.fillCircle(leftEyeX, eyeY, max(2, sInt / 2), TFT_BLACK);
+        canvas.fillCircle(rightEyeX, eyeY, max(2, sInt / 2), TFT_BLACK);
+        canvas.drawLine(cx - max(1, sInt / 2), mouthY + max(1, sInt / 2),
+                        cx + max(1, sInt / 2), mouthY + max(1, sInt / 2), TFT_BLACK);
     }
 }
 
-inline void drawPetCharacter(int cx, int cy, int type, const String &state, int frame)
+inline void drawPetCharacter(int cx, int cy, int type, const String &state, int frame, float extraScale = 1.0f)
 {
     int stage = getPetStage();
     StageVisualStyle style = getStageVisualStyle(type, stage);
@@ -132,7 +165,6 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
     int bounce = (frame % 2 == 0) ? 0 : -4;
     if (stage == MAX_STAGE && type != 2)
     {
-        // 老年型態：動作更安穩低幅
         bounce = (frame % 2 == 0) ? 0 : -1;
     }
     if (state == "PLAY")
@@ -154,22 +186,23 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
         bounce = (frame % 2 == 0) ? -3 : 2;
     cy += bounce;
 
-    int scale = style.scale;
+    float scaled = style.scale * extraScale;
+    int drawScale = max(1, (int)lroundf(scaled));
 
     if (type == 1)
     {
-        drawPixelPet16(cx, cy, DOG_PIXEL_16, scale, style.mainCol, style.accentCol, style.eyeHiCol);
+        drawPixelPet16(cx, cy, DOG_PIXEL_16, drawScale, style.mainCol, style.accentCol, style.eyeHiCol);
     }
     else if (type == 2)
     {
-        drawPixelPet16(cx, cy, LIFTER_PIXEL_16, scale, style.mainCol, style.accentCol, style.eyeHiCol);
+        drawPixelPet16(cx, cy, LIFTER_PIXEL_16, drawScale, style.mainCol, style.accentCol, style.eyeHiCol);
     }
     else
     {
-        drawPixelPet16(cx, cy, CAT_PIXEL_16, scale, style.mainCol, style.accentCol, style.eyeHiCol);
+        drawPixelPet16(cx, cy, CAT_PIXEL_16, drawScale, style.mainCol, style.accentCol, style.eyeHiCol);
     }
 
-    drawStageExpressionOverlay(cx, cy, type, stage, expr, scale, frame);
+    drawStageExpressionOverlay(cx, cy, type, stage, expr, scaled, frame);
 
     if (state == "PLAY" && activePlayItem > 0)
     {
