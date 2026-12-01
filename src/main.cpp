@@ -5,15 +5,6 @@
 #include <sys/time.h>
 #include <time.h>
 #include <math.h>
-#include <lvgl.h>
-
-extern "C"
-{
-#include "ui/ui.h"
-  extern lv_obj_t *ui_WatchScreen;
-  extern lv_obj_t *ui_BgPetScreen;
-  extern lv_obj_t *ui_MainBg;
-}
 
 // ==========================================
 // 0. Wi-Fi、NTP 與時間設定
@@ -112,7 +103,7 @@ LGFX_Sprite canvas(&tft);
 Preferences prefs;
 
 // ==========================================
-// 2. 頁面狀態、早晚與 MENU Pixel Art 背景陣列與共用全域變數
+// 2. 頁面狀態、背景陣列與共用全域變數
 // ==========================================
 enum ScreenState
 {
@@ -135,6 +126,7 @@ ScreenState currentState = STATE_SELECT;
 #include "bg_morning.h"
 #include "bg_night.h"
 #include "bg_menu.h"
+#include "bg_watch.h"
 
 // ==========================================
 // 統一垂直捲動列表參數（左右 16px Padding，MENU 上方加大 Padding）
@@ -207,7 +199,6 @@ unsigned long lastHappyDecayTime = 0;
 unsigned long lastStageCheckTime = 0;
 unsigned long elapsedStageMs = 0;
 unsigned long lastAnimTime = 0;
-unsigned long lastLvTickTime = 0;
 unsigned long actionEndTime = 0;
 String currentAction = "IDLE";
 int animFrame = 0;
@@ -220,13 +211,6 @@ bool swipeHandled = false;
 
 int nameCharIdx = 0;
 const char nameCharset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
-
-static lv_obj_t *hourHandObj = nullptr;
-static lv_obj_t *minHandObj = nullptr;
-static lv_obj_t *secHandObj = nullptr;
-static lv_point_t hourPts[2];
-static lv_point_t minPts[2];
-static lv_point_t secPts[2];
 
 static bool mainScreenDirty = true;
 static const uint16_t *lastRenderedBg = nullptr;
@@ -250,15 +234,9 @@ static const int NAV_BTN_W = 80;
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now);
 const uint16_t *getBackgroundForHour(int hh);
 void syncTimeByWiFi();
-void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p);
-void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data);
-void pumpLVGLTicks();
-void initAnalogHandsOnLVUI();
-void updateAnalogClockLVUI(int hh, int mm, int ss);
-void initSquareLineUI();
-void updateSquareLineClockUI(int hh, int mm, int ss, int day, const char *petName, int hunger, int happy);
 void markMainScreenDirty();
-void renderPetOnSquareLineScreen();
+void renderWatchPage();
+void renderPetMainPage();
 const char *getItemName(int itemId);
 int getItemCost(int itemId);
 bool hasItemInBag(int itemId);
@@ -393,122 +371,128 @@ void syncTimeByWiFi()
 }
 
 // ==========================================
-// 5. LVGL 8.x 驅動、錶面與 STATE_MAIN Pixel Art 合成
+// 5. 錶面與主畫面渲染 (HydroConquest 指針風格)
 // ==========================================
-static const uint16_t LV_BUF_PIXELS = 240 * 40;
-static lv_color_t lv_buf_1[LV_BUF_PIXELS];
-
-void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p)
+static void ptRot(int cx, int cy, float rad, float along, float perp, int &outX, int &outY)
 {
-  uint32_t w = (area->x2 - area->x1 + 1);
-  uint32_t h = (area->y2 - area->y1 + 1);
-
-  tft.startWrite();
-  tft.setAddrWindow(area->x1, area->y1, w, h);
-  tft.writePixels((uint16_t *)color_p, w * h, false);
-  tft.endWrite();
-
-  lv_disp_flush_ready(disp);
+  float sinA = sinf(rad);
+  float cosA = cosf(rad);
+  outX = cx + (int)lroundf(sinA * along + cosA * perp);
+  outY = cy - (int)lroundf(cosA * along - sinA * perp);
 }
 
-void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data)
-{
-  (void)indev_driver;
-  data->state = LV_INDEV_STATE_REL;
-}
-
-void pumpLVGLTicks()
-{
-  unsigned long now = millis();
-  if (lastLvTickTime == 0)
-    lastLvTickTime = now;
-  uint32_t elapsed = now - lastLvTickTime;
-  if (elapsed > 0)
-  {
-    lv_tick_inc(elapsed);
-    lastLvTickTime = now;
-  }
-}
-
-static void setHandPoints(lv_point_t pts[2], int cx, int cy, int length, float angleDeg)
+static void drawHydroHourHand(int cx, int cy, float angleDeg)
 {
   float rad = angleDeg * 0.01745329f;
-  pts[0].x = cx;
-  pts[0].y = cy;
-  pts[1].x = cx + (int)(sinf(rad) * length);
-  pts[1].y = cy - (int)(cosf(rad) * length);
+  uint16_t bezelCol = tft.color565(215, 224, 234);
+  uint16_t lumeCol = tft.color565(245, 252, 255);
+
+  // 銀色外框多邊形：尾端配重 -> 頸部 -> 菱形寬部 -> 收尖針尖
+  int bx0, by0, bx1, by1, bx2, by2, bx3, by3, bx4, by4, bx5, by5, bx6, by6;
+  ptRot(cx, cy, rad, -12.0f, -2.5f, bx0, by0);
+  ptRot(cx, cy, rad, 18.0f, -2.5f, bx1, by1);
+  ptRot(cx, cy, rad, 27.0f, -7.5f, bx2, by2);
+  ptRot(cx, cy, rad, 47.0f, 0.0f, bx3, by3);
+  ptRot(cx, cy, rad, 27.0f, 7.5f, bx4, by4);
+  ptRot(cx, cy, rad, 18.0f, 2.5f, bx5, by5);
+  ptRot(cx, cy, rad, -12.0f, 2.5f, bx6, by6);
+
+  canvas.fillTriangle(bx0, by0, bx1, by1, bx5, by5, bezelCol);
+  canvas.fillTriangle(bx0, by0, bx5, by5, bx6, by6, bezelCol);
+  canvas.fillTriangle(bx1, by1, bx2, by2, bx3, by3, bezelCol);
+  canvas.fillTriangle(bx1, by1, bx3, by3, bx4, by4, bezelCol);
+  canvas.fillTriangle(bx1, by1, bx4, by4, bx5, by5, bezelCol);
+
+  // 白色夜光填充（菱形段與前段）
+  int lx0, ly0, lx1, ly1, lx2, ly2, lx3, ly3;
+  ptRot(cx, cy, rad, 20.5f, 0.0f, lx0, ly0);
+  ptRot(cx, cy, rad, 27.0f, -4.5f, lx1, ly1);
+  ptRot(cx, cy, rad, 43.0f, 0.0f, lx2, ly2);
+  ptRot(cx, cy, rad, 27.0f, 4.5f, lx3, ly3);
+
+  canvas.fillTriangle(lx0, ly0, lx1, ly1, lx2, ly2, lumeCol);
+  canvas.fillTriangle(lx0, ly0, lx2, ly2, lx3, ly3, lumeCol);
 }
 
-void initAnalogHandsOnLVUI()
+static void drawHydroMinuteHand(int cx, int cy, float angleDeg)
 {
-  lv_obj_t *parent = (ui_WatchScreen != nullptr) ? ui_WatchScreen : lv_scr_act();
-  if (parent == nullptr)
-    return;
+  float rad = angleDeg * 0.01745329f;
+  uint16_t bezelCol = tft.color565(220, 228, 238);
+  uint16_t lumeCol = tft.color565(245, 252, 255);
 
-  lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
+  // 細長劍形分針外框（長度 74px）
+  int bx0, by0, bx1, by1, bx2, by2, bx3, by3;
+  ptRot(cx, cy, rad, -14.0f, -2.2f, bx0, by0);
+  ptRot(cx, cy, rad, 64.0f, -2.6f, bx1, by1);
+  ptRot(cx, cy, rad, 74.0f, 0.0f, bx2, by2);
+  ptRot(cx, cy, rad, 64.0f, 2.6f, bx3, by3);
+
+  canvas.fillTriangle(bx0, by0, bx1, by1, bx3, by3, bezelCol);
+  canvas.fillTriangle(bx1, by1, bx2, by2, bx3, by3, bezelCol);
+
+  // 夜光內填段
+  int lx0, ly0, lx1, ly1, lx2, ly2, lx3, ly3;
+  ptRot(cx, cy, rad, 14.0f, -1.2f, lx0, ly0);
+  ptRot(cx, cy, rad, 62.0f, -1.3f, lx1, ly1);
+  ptRot(cx, cy, rad, 69.0f, 0.0f, lx2, ly2);
+  ptRot(cx, cy, rad, 62.0f, 1.3f, lx3, ly3);
+
+  canvas.fillTriangle(lx0, ly0, lx1, ly1, lx3, ly3, lumeCol);
+  canvas.fillTriangle(lx1, ly1, lx2, ly2, lx3, ly3, lumeCol);
+}
+
+static void drawHydroSecondHand(int cx, int cy, float angleDeg)
+{
+  float rad = angleDeg * 0.01745329f;
+  uint16_t secCol = TFT_RED;
+  uint16_t ringFill = tft.color565(245, 250, 255);
+
+  int tailX, tailY, tipX, tipY, ringX, ringY;
+  ptRot(cx, cy, rad, -18.0f, 0.0f, tailX, tailY);
+  ptRot(cx, cy, rad, 86.0f, 0.0f, tipX, tipY);
+  ptRot(cx, cy, rad, 58.0f, 0.0f, ringX, ringY);
+
+  canvas.drawLine(tailX, tailY, tipX, tipY, secCol);
+  canvas.fillCircle(ringX, ringY, 4, secCol);
+  canvas.fillCircle(ringX, ringY, 2, ringFill);
+}
+
+void renderWatchPage()
+{
+  int hh = 12, mm = 0, ss = 0, day = 0;
+  readCurrentLocalTime(hh, mm, ss, day, millis());
+
+  canvas.pushImage(0, 0, 240, 280, bgWatch240x280);
 
   const int cx = 120;
   const int cy = 140;
-
-  setHandPoints(hourPts, cx, cy, 48, 0.0f);
-  setHandPoints(minPts, cx, cy, 74, 0.0f);
-  setHandPoints(secPts, cx, cy, 86, 0.0f);
-
-  static lv_style_t styleHour;
-  lv_style_init(&styleHour);
-  lv_style_set_line_color(&styleHour, lv_color_white());
-  lv_style_set_line_width(&styleHour, 5);
-  lv_style_set_line_rounded(&styleHour, true);
-
-  static lv_style_t styleMin;
-  lv_style_init(&styleMin);
-  lv_style_set_line_color(&styleMin, lv_palette_main(LV_PALETTE_CYAN));
-  lv_style_set_line_width(&styleMin, 3);
-  lv_style_set_line_rounded(&styleMin, true);
-
-  static lv_style_t styleSec;
-  lv_style_init(&styleSec);
-  lv_style_set_line_color(&styleSec, lv_palette_main(LV_PALETTE_RED));
-  lv_style_set_line_width(&styleSec, 2);
-  lv_style_set_line_rounded(&styleSec, true);
-
-  hourHandObj = lv_line_create(parent);
-  lv_line_set_points(hourHandObj, hourPts, 2);
-  lv_obj_add_style(hourHandObj, &styleHour, 0);
-
-  minHandObj = lv_line_create(parent);
-  lv_line_set_points(minHandObj, minPts, 2);
-  lv_obj_add_style(minHandObj, &styleMin, 0);
-
-  secHandObj = lv_line_create(parent);
-  lv_line_set_points(secHandObj, secPts, 2);
-  lv_obj_add_style(secHandObj, &styleSec, 0);
-}
-
-void updateAnalogClockLVUI(int hh, int mm, int ss)
-{
-  const int cx = 120;
-  const int cy = 140;
-
   float hourAngle = ((hh % 12) + mm / 60.0f) * 30.0f;
   float minAngle = (mm + ss / 60.0f) * 6.0f;
   float secAngle = ss * 6.0f;
 
-  if (hourHandObj != nullptr)
-  {
-    setHandPoints(hourPts, cx, cy, 48, hourAngle);
-    lv_line_set_points(hourHandObj, hourPts, 2);
-  }
-  if (minHandObj != nullptr)
-  {
-    setHandPoints(minPts, cx, cy, 74, minAngle);
-    lv_line_set_points(minHandObj, minPts, 2);
-  }
-  if (secHandObj != nullptr)
-  {
-    setHandPoints(secPts, cx, cy, 86, secAngle);
-    lv_line_set_points(secHandObj, secPts, 2);
-  }
+  char dayBuf[4];
+  if (day > 0)
+    snprintf(dayBuf, sizeof(dayBuf), "%02d", day);
+  else
+    snprintf(dayBuf, sizeof(dayBuf), "--");
+
+  // 3 點鐘內側日期窗對齊
+
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(190, 133);
+  canvas.print(dayBuf);
+
+  drawHydroHourHand(cx, cy, hourAngle);
+  drawHydroMinuteHand(cx, cy, minAngle);
+  drawHydroSecondHand(cx, cy, secAngle);
+
+  // 中心軸蓋
+  canvas.fillCircle(cx, cy, 5, tft.color565(215, 224, 234));
+  canvas.fillCircle(cx, cy, 2, tft.color565(30, 36, 44));
+
+  drawBottomNavButtons(false, nullptr, true, "MAIN >");
+  canvas.pushSprite(0, 0);
 }
 
 void markMainScreenDirty()
@@ -516,10 +500,8 @@ void markMainScreenDirty()
   mainScreenDirty = true;
 }
 
-void renderPetOnSquareLineScreen()
+void renderPetMainPage()
 {
-  pumpLVGLTicks();
-
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
   const uint16_t *bgPtr = getBackgroundForHour(hh);
@@ -552,60 +534,6 @@ void renderPetOnSquareLineScreen()
   lastRenderedHappy = myPet.happiness;
   lastRenderedCoins = myPet.coins;
   lastRenderedStage = myPet.stage;
-}
-
-void initSquareLineUI()
-{
-  lv_init();
-
-  static lv_disp_draw_buf_t draw_buf;
-  lv_disp_draw_buf_init(&draw_buf, lv_buf_1, NULL, LV_BUF_PIXELS);
-
-  static lv_disp_drv_t disp_drv;
-  lv_disp_drv_init(&disp_drv);
-  disp_drv.hor_res = 240;
-  disp_drv.ver_res = 280;
-  disp_drv.flush_cb = my_disp_flush;
-  disp_drv.draw_buf = &draw_buf;
-  lv_disp_drv_register(&disp_drv);
-
-  static lv_indev_drv_t indev_drv;
-  lv_indev_drv_init(&indev_drv);
-  indev_drv.type = LV_INDEV_TYPE_POINTER;
-  indev_drv.read_cb = my_touchpad_read;
-  lv_indev_drv_register(&indev_drv);
-
-  ui_init();
-  initAnalogHandsOnLVUI();
-  lastLvTickTime = millis();
-}
-
-void updateSquareLineClockUI(int hh, int mm, int ss, int day, const char *petName, int hunger, int happy)
-{
-  pumpLVGLTicks();
-
-  char dayBuf[4];
-  if (day > 0)
-  {
-    snprintf(dayBuf, sizeof(dayBuf), "%02d", day);
-  }
-  else
-  {
-    snprintf(dayBuf, sizeof(dayBuf), "--");
-  }
-
-  if (ui_LblDate != nullptr)
-  {
-    lv_label_set_text(ui_LblDate, dayBuf);
-  }
-
-  (void)hh;
-  (void)mm;
-  (void)petName;
-  (void)hunger;
-  (void)happy;
-
-  updateAnalogClockLVUI(hh, mm, ss);
 }
 
 // ==========================================
@@ -866,7 +794,6 @@ void wakeUpFromSleep()
   lastStageCheckTime = millis();
   wakeIgnoreTouchUntil = millis() + 350;
   tft.setBrightness(200);
-  lastLvTickTime = millis();
   markMainScreenDirty();
 }
 
@@ -920,16 +847,20 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
     return false;
   }
 
-  if (currentState == STATE_MAIN)
+  if (currentState == STATE_LV_UI)
+  {
+    if (hitRight)
+    {
+      markMainScreenDirty();
+      currentState = STATE_MAIN;
+      return true;
+    }
+  }
+  else if (currentState == STATE_MAIN)
   {
     if (hitLeft)
     {
       currentState = STATE_LV_UI;
-      if (ui_WatchScreen != nullptr)
-      {
-        lv_scr_load(ui_WatchScreen);
-        lv_obj_invalidate(ui_WatchScreen);
-      }
       petDistance = 0;
       return true;
     }
@@ -1161,9 +1092,15 @@ void renderSettingsPage()
 
 void renderUI()
 {
+  if (currentState == STATE_LV_UI)
+  {
+    renderWatchPage();
+    return;
+  }
+
   if (currentState == STATE_MAIN)
   {
-    renderPetOnSquareLineScreen();
+    renderPetMainPage();
     return;
   }
 
@@ -1470,7 +1407,7 @@ void handleTouch()
       }
 
       // 第一層頁面先檢查底部左右按鈕
-      if ((currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
+      if ((currentState == STATE_LV_UI || currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
           handleBottomNavTouch(tx, ty))
       {
         swipeHandled = true;
@@ -1730,7 +1667,6 @@ void setup()
   tft.setBrightness(200);
   canvas.createSprite(240, 280);
 
-  initSquareLineUI();
   loadPet();
   unsigned long t0 = millis();
   lastActivityTime = t0;
@@ -1792,21 +1728,6 @@ void loop()
   if (isSleeping)
   {
     delay(50);
-    return;
-  }
-
-  if (currentState == STATE_LV_UI)
-  {
-    if (ui_WatchScreen != nullptr && lv_scr_act() != ui_WatchScreen)
-    {
-      lv_scr_load(ui_WatchScreen);
-    }
-    int hh = 12, mm = 0, ss = 0, day = 0;
-    readCurrentLocalTime(hh, mm, ss, day, now);
-
-    updateSquareLineClockUI(hh, mm, ss, day, myPet.name, myPet.hunger, myPet.happiness);
-    lv_timer_handler();
-    delay(5);
     return;
   }
 
