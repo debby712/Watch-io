@@ -135,6 +135,27 @@ ScreenState currentState = STATE_SELECT;
 #include "bg_night.h"
 #include "bg_menu.h"
 
+// ==========================================
+// 統一垂直捲動列表參數（移除頂部標題後可視高度 212px）
+// ==========================================
+// 頁面外圍 Padding：左右 16px、上下 14px（底部留給 BACK/NAV 按鈕）
+const int OUTER_PAD_X = 16;
+const int OUTER_PAD_TOP = 14;
+const int OUTER_PAD_BOTTOM = 266;
+
+const int MENU_LIST_TOP = 26;
+const int MENU_LIST_BOTTOM = 218;
+const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP; // 192px
+const int MENU_ITEM_H = 44;
+const int MENU_ITEM_GAP = 7;
+const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP; // 51px
+
+int menuScrollY = 0;
+bool menuDragging = false;
+int menuDragStartY = 0;
+int menuDragStartScrollY = 0;
+bool menuDidDrag = false;
+
 #include "sprites.h"
 #include "ui_cards.h"
 #include "evolution.h"
@@ -174,22 +195,6 @@ bool swipeHandled = false;
 
 int nameCharIdx = 0;
 const char nameCharset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
-
-// ==========================================
-// 統一垂直捲動列表參數（可視高度 186px）
-// ==========================================
-// static const int MENU_LIST_TOP = 38;
-// static const int MENU_LIST_BOTTOM = 224;
-// static const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP; // 186px
-// static const int MENU_ITEM_H = 48;
-// static const int MENU_ITEM_GAP = 4;
-// static const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP; // 52px (≈ 3.5 items)
-
-int menuScrollY = 0;
-bool menuDragging = false;
-int menuDragStartY = 0;
-int menuDragStartScrollY = 0;
-bool menuDidDrag = false;
 
 static lv_obj_t *hourHandObj = nullptr;
 static lv_obj_t *minHandObj = nullptr;
@@ -244,9 +249,9 @@ void loadPet();
 void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
-int getMaxMenuScrollY(int itemCount);
+// int getMaxMenuScrollY(int itemCount);
 void resetMenuScroll();
-void drawMenuScrollBar(int itemCount);
+// void drawMenuScrollBar(int itemCount);
 void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel);
 bool handleBottomNavTouch(uint16_t tx, uint16_t ty);
 void renderStatsPage();
@@ -845,13 +850,13 @@ void wakeUpFromSleep()
 // ==========================================
 // 7. 捲動輔助、畫面渲染與第一層底部左右按鈕
 // ==========================================
-// int getMaxMenuScrollY(int itemCount)
-// {
-//   if (itemCount <= 0)
-//     return 0;
-//   int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
-//   return max(0, totalH - MENU_LIST_H);
-// }
+int getMaxMenuScrollY(int itemCount)
+{
+  if (itemCount <= 0)
+    return 0;
+  int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
+  return max(0, totalH - MENU_LIST_H);
+}
 
 void resetMenuScroll()
 {
@@ -860,21 +865,21 @@ void resetMenuScroll()
   menuDidDrag = false;
 }
 
-// void drawMenuScrollBar(int itemCount)
-// {
-//   int maxScroll = getMaxMenuScrollY(itemCount);
-//   if (maxScroll <= 0)
-//     return;
+void drawMenuScrollBar(int itemCount)
+{
+  int maxScroll = getMaxMenuScrollY(itemCount);
+  if (maxScroll <= 0)
+    return;
 
-//   int trackX = 232;
-//   int trackY = MENU_LIST_TOP + 2;
-//   int trackH = MENU_LIST_H - 4;
-//   int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
-//   int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
+  int trackX = 232;
+  int trackY = MENU_LIST_TOP + 2;
+  int trackH = MENU_LIST_H - 4;
+  int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
+  int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
 
-//   canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
-//   canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
-// }
+  canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
+  canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
+}
 
 void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel)
 {
@@ -916,7 +921,6 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
     return false;
   }
 
-  // 第一層只有：錶面 (STATE_LV_UI) <-> Main (STATE_MAIN) <-> Stats (STATE_STATS) <-> Act (STATE_ACTIONS)
   if (currentState == STATE_MAIN)
   {
     if (hitLeft)
@@ -1012,40 +1016,45 @@ void renderStatsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
+  const int padX = 16;
+  const int innerW = 240 - padX * 2; // 208px
   uint16_t frameCyan = tft.color565(45, 210, 225);
   uint16_t innerDark = tft.color565(10, 24, 38);
 
-  canvas.fillRoundRect(10, 8, 96, 22, 6, innerDark);
+  // HUNGER 區塊（從 y = 14 開始，左右各 16px Padding）
+  canvas.fillRoundRect(padX, 14, 96, 20, 6, innerDark);
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(14, 11);
+  canvas.setCursor(padX + 4, 16);
   canvas.print("HUNGER");
 
-  canvas.fillRoundRect(12, 32, 216, 44, 10, frameCyan);
-  canvas.fillRoundRect(16, 36, 208, 36, 8, innerDark);
+  canvas.fillRoundRect(padX, 36, innerW, 40, 10, frameCyan);
+  canvas.fillRoundRect(padX + 4, 40, innerW - 8, 32, 8, innerDark);
 
   int litRice = constrain((myPet.hunger * 6 + 99) / 100, 0, 6);
   for (int i = 0; i < 6; i++)
   {
-    drawPixelOnigiri(22 + i * 33, 43, i < litRice);
+    drawPixelOnigiri(padX + 8 + i * 32, 46, i < litRice);
   }
 
-  canvas.fillRoundRect(10, 86, 86, 22, 6, innerDark);
+  // HAPPY 區塊
+  canvas.fillRoundRect(padX, 84, 86, 20, 6, innerDark);
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(14, 89);
+  canvas.setCursor(padX + 4, 86);
   canvas.print("HAPPY");
 
-  canvas.fillRoundRect(12, 110, 216, 44, 10, frameCyan);
-  canvas.fillRoundRect(16, 114, 208, 36, 8, innerDark);
-  drawHappyRainbowBar(22, 120, 196, 24, myPet.happiness);
+  canvas.fillRoundRect(padX, 106, innerW, 40, 10, frameCyan);
+  canvas.fillRoundRect(padX + 4, 110, innerW - 8, 32, 8, innerDark);
+  drawHappyRainbowBar(padX + 10, 115, innerW - 20, 22, myPet.happiness);
 
-  canvas.fillRoundRect(12, 168, 216, 48, 12, frameCyan);
-  canvas.fillRoundRect(16, 172, 208, 40, 10, innerDark);
+  // 金幣區塊
+  canvas.fillRoundRect(padX, 156, innerW, 46, 12, frameCyan);
+  canvas.fillRoundRect(padX + 4, 160, innerW - 8, 38, 10, innerDark);
 
   canvas.setTextSize(3);
   canvas.setTextColor(frameCyan);
-  canvas.setCursor(26, 181);
+  canvas.setCursor(padX + 12, 168);
   canvas.printf("$%d", myPet.coins);
 
   drawBottomNavButtons(true, "< MAIN", true, "ACT >");
@@ -1055,12 +1064,6 @@ void renderActionsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  canvas.fillRoundRect(36, 6, 168, 26, 8, tft.color565(14, 20, 32));
-  canvas.setTextColor(TFT_CYAN);
-  canvas.setTextSize(2);
-  canvas.setCursor(56, 11);
-  canvas.print("ACTIONS");
-
   const int itemCount = 6;
   const char *labels[itemCount] = {
       "FEED",
@@ -1069,32 +1072,17 @@ void renderActionsPage()
       "VISIT",
       "PET INFO",
       "SETTING"};
-  uint16_t colors[itemCount] = {
-      tft.color565(210, 110, 40),
-      tft.color565(60, 150, 90),
-      tft.color565(155, 95, 195),
-      tft.color565(60, 110, 200),
-      tft.color565(45, 145, 165),
-      tft.color565(75, 85, 115)};
 
   menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(itemCount));
 
-  canvas.setClipRect(16, MENU_LIST_TOP, 208, MENU_LIST_H);
-  canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE);
-
+  canvas.setClipRect(OUTER_PAD_X, MENU_LIST_TOP, 208, MENU_LIST_H + 3);
   for (int i = 0; i < itemCount; i++)
   {
     int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
-    if (iy + MENU_ITEM_H < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM)
+    if (iy + MENU_ITEM_H + 3 < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM + 3)
       continue;
 
-    canvas.fillRoundRect(22, iy, 196, MENU_ITEM_H, 10, colors[i]);
-    canvas.drawRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(220, 235, 255));
-
-    int textW = (int)strlen(labels[i]) * 12;
-    canvas.setCursor(22 + (196 - textW) / 2, iy + 16);
-    canvas.print(labels[i]);
+    drawPillMenuCard(OUTER_PAD_X + 2, iy, 196, MENU_ITEM_H, labels[i]);
   }
   canvas.clearClipRect();
 
@@ -1106,32 +1094,26 @@ void renderPetInfoPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  canvas.fillRoundRect(24, 14, 192, 32, 8, tft.color565(14, 20, 32));
-  canvas.setTextColor(TFT_CYAN);
-  canvas.setTextSize(2);
-  canvas.setCursor(52, 21);
-  canvas.print("PET INFO");
-
-  canvas.fillRoundRect(16, 62, 208, 62, 10, tft.color565(14, 24, 38));
-  canvas.drawRoundRect(16, 62, 208, 62, 10, tft.color565(45, 210, 225));
+  canvas.fillRoundRect(16, 42, 208, 68, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 42, 208, 68, 10, tft.color565(34, 76, 146));
   canvas.setTextSize(1);
-  canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setCursor(26, 74);
+  canvas.setTextColor(tft.color565(48, 92, 168));
+  canvas.setCursor(26, 52);
   canvas.print("PET NAME");
   canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(26, 94);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(26, 74);
   canvas.print(myPet.name);
 
-  canvas.fillRoundRect(16, 138, 208, 62, 10, tft.color565(14, 24, 38));
-  canvas.drawRoundRect(16, 138, 208, 62, 10, tft.color565(45, 210, 225));
+  canvas.fillRoundRect(16, 126, 208, 68, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 126, 208, 68, 10, tft.color565(34, 76, 146));
   canvas.setTextSize(1);
-  canvas.setTextColor(TFT_LIGHTGREY);
-  canvas.setCursor(26, 150);
+  canvas.setTextColor(tft.color565(48, 92, 168));
+  canvas.setCursor(26, 136);
   canvas.print("STAGE");
   canvas.setTextSize(2);
-  canvas.setTextColor(TFT_YELLOW);
-  canvas.setCursor(26, 170);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(26, 158);
   canvas.printf("%s (%d/%d)", getStageLabel(myPet.type, myPet.stage), myPet.stage, MAX_STAGE);
 
   canvas.fillRoundRect(60, 222, 120, 38, 10, tft.color565(140, 45, 55));
@@ -1145,36 +1127,32 @@ void renderSettingsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  canvas.fillRoundRect(24, 10, 192, 30, 8, tft.color565(14, 20, 32));
-  canvas.setTextColor(TFT_CYAN);
-  canvas.setTextSize(2);
-  canvas.setCursor(52, 16);
-  canvas.print("SETTINGS");
-
-  canvas.fillRoundRect(16, 48, 208, 56, 8, tft.color565(14, 24, 38));
-  canvas.drawRoundRect(16, 48, 208, 56, 8, tft.color565(65, 95, 125));
+  canvas.fillRoundRect(16, 18, 208, 56, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 18, 208, 56, 10, tft.color565(34, 76, 146));
   canvas.setTextSize(1);
-  canvas.setTextColor(timeSynced ? TFT_GREEN : TFT_YELLOW);
-  canvas.setCursor(26, 58);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(26, 28);
   canvas.printf("%s", wifiStatusMsg.c_str());
 
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
-  canvas.setTextColor(TFT_CYAN);
-  canvas.setCursor(26, 78);
+  canvas.setTextColor(tft.color565(22, 46, 104));
+  canvas.setCursor(26, 48);
   canvas.printf("NOW %02d:%02d (%s)", hh, mm, (hh >= 7 && hh < 17) ? "MORNING" : "NIGHT");
 
-  canvas.fillRoundRect(16, 114, 208, 38, 8, tft.color565(35, 125, 110));
-  canvas.setTextColor(TFT_WHITE);
+  canvas.fillRoundRect(16, 86, 208, 40, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 86, 208, 40, 10, tft.color565(34, 76, 146));
+  canvas.setTextColor(TFT_BLACK);
   canvas.setTextSize(1);
-  canvas.setCursor(50, 128);
+  canvas.setCursor(44, 102);
   canvas.print("SYNC WIFI TIME (UTC+8)");
 
-  uint16_t resetCol = confirmResetPet ? TFT_RED : tft.color565(140, 45, 55);
-  canvas.fillRoundRect(16, 162, 208, 36, 8, resetCol);
-  canvas.setTextColor(TFT_WHITE);
+  uint16_t resetBg = confirmResetPet ? tft.color565(255, 225, 225) : tft.color565(248, 250, 252);
+  canvas.fillRoundRect(16, 138, 208, 40, 10, resetBg);
+  canvas.drawRoundRect(16, 138, 208, 40, 10, confirmResetPet ? TFT_RED : tft.color565(34, 76, 146));
+  canvas.setTextColor(confirmResetPet ? TFT_RED : TFT_BLACK);
   canvas.setTextSize(1);
-  canvas.setCursor(confirmResetPet ? 64 : 84, 175);
+  canvas.setCursor(confirmResetPet ? 64 : 84, 154);
   canvas.print(confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET");
 
   canvas.fillRoundRect(60, 216, 120, 38, 10, tft.color565(42, 54, 76));
@@ -1239,63 +1217,54 @@ void renderUI()
 
   if (currentState == STATE_SELECT)
   {
-    canvas.setTextColor(TFT_YELLOW);
-    canvas.setTextSize(2);
-    canvas.setCursor(38, 22);
-    canvas.print("CHOOSE PET!");
-
     const char *types[3] = {"CAT", "DOG", "LIFTER"};
     for (int i = 0; i < 3; i++)
     {
-      int bx = 25, by = 66 + i * 62;
-      canvas.fillRoundRect(bx, by, 190, 50, 12, tft.color565(60, 70, 95));
-      canvas.drawRoundRect(bx, by, 190, 50, 12, TFT_WHITE);
-      canvas.setTextColor(TFT_WHITE);
-      canvas.setCursor(i == 2 ? (bx + 56) : (bx + 72), by + 17);
-      canvas.print(types[i]);
+      int by = 36 + i * 58;
+      drawPillMenuCard(18, by, 204, 46, types[i]);
     }
   }
   else if (currentState == STATE_RENAME)
   {
-    canvas.setTextColor(TFT_CYAN);
-    canvas.setTextSize(2);
-    canvas.setCursor(45, 25);
-    canvas.print("PET NAME:");
-
     for (int i = 0; i < 6; i++)
     {
-      int cx = 25 + i * 32;
-      uint16_t boxCol = (i == nameCharIdx) ? TFT_YELLOW : TFT_DARKGREY;
-      canvas.drawRoundRect(cx, 65, 28, 38, 6, boxCol);
-      canvas.setTextColor(TFT_WHITE);
-      canvas.setCursor(cx + 8, 76);
+      int cx = 22 + i * 33;
+      canvas.fillRoundRect(cx, 38 + 3, 28, 38, 6, tft.color565(34, 76, 146));
+      canvas.fillRoundRect(cx, 38, 28, 38, 6, tft.color565(248, 250, 252));
+      canvas.drawRoundRect(cx, 38, 28, 38, 6, (i == nameCharIdx) ? TFT_RED : tft.color565(135, 178, 220));
+      canvas.setTextSize(2);
+      canvas.setTextColor(TFT_BLACK);
+      canvas.setCursor(cx + 8, 49);
       canvas.print(myPet.name[i] ? myPet.name[i] : '_');
     }
 
-    canvas.fillRoundRect(20, 130, 90, 45, 8, tft.color565(70, 80, 100));
-    canvas.setCursor(35, 145);
+    canvas.fillRoundRect(20, 110, 92, 44, 10, tft.color565(34, 76, 146));
+    canvas.fillRoundRect(20, 107, 92, 44, 10, tft.color565(248, 250, 252));
+    canvas.setTextSize(1);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(44, 124);
     canvas.print("CHAR +");
 
-    canvas.fillRoundRect(130, 130, 90, 45, 8, tft.color565(70, 80, 100));
-    canvas.setCursor(148, 145);
+    canvas.fillRoundRect(128, 110, 92, 44, 10, tft.color565(34, 76, 146));
+    canvas.fillRoundRect(128, 107, 92, 44, 10, tft.color565(248, 250, 252));
+    canvas.setTextSize(1);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(154, 124);
     canvas.print("NEXT >");
 
-    canvas.fillRoundRect(50, 200, 140, 48, 12, TFT_DARKGREEN);
-    canvas.setCursor(92, 216);
+    canvas.fillRoundRect(50, 184, 140, 46, 12, tft.color565(34, 76, 146));
+    canvas.fillRoundRect(50, 181, 140, 46, 12, tft.color565(248, 250, 252));
+    canvas.setTextSize(2);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(92, 196);
     canvas.print("DONE");
   }
   else if (currentState == STATE_VISIT)
   {
-    canvas.fillRoundRect(36, 14, 168, 30, 8, tft.color565(14, 20, 32));
-    canvas.setTextColor(TFT_CYAN);
-    canvas.setTextSize(2);
-    canvas.setCursor(86, 20);
-    canvas.print("VISIT");
-
-    canvas.fillRoundRect(24, 118, 192, 24, 6, tft.color565(14, 20, 32));
+    canvas.fillRoundRect(24, 96, 192, 24, 8, tft.color565(248, 250, 252));
     canvas.setTextSize(1);
-    canvas.setTextColor(TFT_LIGHTGREY);
-    canvas.setCursor(42, 126);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(42, 104);
     canvas.print("BLE disabled in Wi-Fi mode");
     drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
 
@@ -1325,7 +1294,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  if (ty >= 162 && ty <= 198 && tx >= 16 && tx <= 224)
+  if (ty >= 138 && ty <= 178 && tx >= 16 && tx <= 224)
   {
     if (!confirmResetPet)
     {
@@ -1340,7 +1309,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  if (ty >= 114 && ty <= 152 && tx >= 16 && tx <= 224)
+  if (ty >= 86 && ty <= 126 && tx >= 16 && tx <= 224)
   {
     syncTimeByWiFi();
     lastActivityTime = millis();
@@ -1486,8 +1455,8 @@ void handleTouch()
         return;
       }
 
-      // 2.5 Row Grid 商店捲動起點
-      if (currentState == STATE_ITEM_SELECT && (int)ty >= SHOP_GRID_TOP && (int)ty <= SHOP_GRID_BOTTOM)
+      // FullWidth 商店捲動起點
+      if (currentState == STATE_ITEM_SELECT && (int)ty >= SHOP_LIST_TOP && (int)ty <= SHOP_LIST_BOTTOM)
       {
         menuDragging = true;
         menuDragStartY = ty;
@@ -1517,7 +1486,8 @@ void handleTouch()
       {
         for (int i = 0; i < 3; i++)
         {
-          if (ty > 66 + i * 62 && ty < 116 + i * 62)
+          int by = 36 + i * 58;
+          if ((int)ty >= by && (int)ty <= by + 46)
           {
             myPet.type = i;
             myPet.stage = 0;
@@ -1531,7 +1501,7 @@ void handleTouch()
       }
       else if (currentState == STATE_RENAME)
       {
-        if (ty > 130 && ty < 175)
+        if (ty >= 107 && ty <= 151)
         {
           if (tx < 120)
           {
@@ -1545,7 +1515,7 @@ void handleTouch()
             nameCharIdx = (nameCharIdx + 1) % 6;
           }
         }
-        else if (ty > 200 && ty < 248)
+        else if (ty >= 181 && ty <= 227)
         {
           savePet();
           markMainScreenDirty();
@@ -1609,7 +1579,7 @@ void handleTouch()
           int maxS = 0;
           if (currentState == STATE_ITEM_SELECT)
           {
-            maxS = getShopMaxScrollY(2);
+            maxS = getShopMaxScrollY(4);
           }
           else if (currentState == STATE_ACTIONS)
           {
@@ -1639,7 +1609,6 @@ void handleTouch()
         int dx = (int)tx - (int)touchStartX;
         int dy = (int)ty - (int)touchStartY;
 
-        // 僅保留錶面（STATE_LV_UI）往左滑回 STATE_MAIN
         if (!swipeHandled && abs(dx) > 45 && abs(dx) > abs(dy) * 1.2)
         {
           if (dx < 0 && currentState == STATE_LV_UI)
@@ -1678,11 +1647,8 @@ void handleTouch()
 
         for (int i = 0; i < 4; i++)
         {
-          int col = i % 2;
-          int row = i / 2;
-          int x0 = SHOP_COL_X[col];
-          int y0 = SHOP_GRID_TOP + row * SHOP_ROW_STEP - menuScrollY;
-          if ((int)lastTouchX >= x0 && (int)lastTouchX <= x0 + SHOP_CARD_W &&
+          int y0 = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
+          if ((int)lastTouchX >= SHOP_CARD_X && (int)lastTouchX <= SHOP_CARD_X + SHOP_CARD_W &&
               (int)lastTouchY >= y0 && (int)lastTouchY <= y0 + SHOP_CARD_H)
           {
             if (entries[i].kind == 1)
@@ -1716,7 +1682,7 @@ void handleTouch()
       }
       else if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
                (int)lastTouchY >= MENU_LIST_TOP && (int)lastTouchY <= MENU_LIST_BOTTOM &&
-               (int)lastTouchX >= 22 && (int)lastTouchX <= 218)
+               (int)lastTouchX >= 18 && (int)lastTouchX <= 222)
       {
         int contentY = (int)lastTouchY - MENU_LIST_TOP + menuScrollY;
         int hitIdx = contentY / MENU_ITEM_STEP;
@@ -1750,7 +1716,6 @@ void setup()
   lastHungerDecayTime = t0;
   lastHappyDecayTime = t0;
 
-  // 開機後自動同步一次 Wi-Fi NTP 時間（UTC+8）
   syncTimeByWiFi();
   lastActivityTime = millis();
 }

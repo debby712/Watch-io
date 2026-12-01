@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <string.h>
+#include <stdio.h>
 #include "sprites.h"
 #include "bg_menu.h"
 
@@ -28,54 +29,111 @@ extern int animFrame;
 extern int lastBoughtSlotIdx;
 extern unsigned long lastBoughtAnimMs;
 
-// 共用垂直捲動參數（由 main.cpp 定義）
-// extern int menuScrollY;
-// extern const int MENU_LIST_TOP;
-// extern const int MENU_LIST_BOTTOM;
-// extern const int MENU_LIST_H;
-// extern const int MENU_ITEM_H;
-// 共用垂直捲動列表參數（可視高度 186px）
-static const int MENU_LIST_TOP = 38;
-static const int MENU_LIST_BOTTOM = 224;
-static const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP; // 186px
-static const int MENU_ITEM_H = 48;
-static const int MENU_ITEM_GAP = 4;
-static const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP; // 52px
-extern int getFoodHungerGain(int foodId);
+// 由 main.cpp 定義的可視列表區與捲動變數
+extern const int MENU_LIST_TOP;
+extern const int MENU_LIST_BOTTOM;
+extern const int MENU_LIST_H;
+extern const int MENU_ITEM_H;
+extern const int MENU_ITEM_GAP;
+extern const int MENU_ITEM_STEP;
 extern int menuScrollY;
-
-inline int getMaxMenuScrollY(int itemCount)
-{
-    if (itemCount <= 0)
-        return 0;
-    int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
-    return max(0, totalH - MENU_LIST_H);
-}
-
-inline void drawMenuScrollBar(int itemCount)
-{
-    int maxScroll = getMaxMenuScrollY(itemCount);
-    if (maxScroll <= 0)
-        return;
-
-    int trackX = 232;
-    int trackY = MENU_LIST_TOP + 2;
-    int trackH = MENU_LIST_H - 4;
-    int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
-    int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
-
-    canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
-    canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
-}
 
 extern int getMaxMenuScrollY(int itemCount);
 extern void drawMenuScrollBar(int itemCount);
-
+extern int getFoodHungerGain(int foodId);
 extern const char *getItemName(int itemId);
 extern int getItemCost(int itemId);
 extern bool hasItemInBag(int itemId);
 extern const char *getFoodName(int foodId);
 extern int getFoodCost(int foodId);
+
+// inline int getMaxMenuScrollY(int itemCount)
+// {
+//     if (itemCount <= 0)
+//         return 0;
+//     int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
+//     return max(0, totalH - MENU_LIST_H);
+// }
+
+// inline void drawMenuScrollBar(int itemCount)
+// {
+//     int maxScroll = getMaxMenuScrollY(itemCount);
+//     if (maxScroll <= 0)
+//         return;
+
+//     int trackX = 232;
+//     int trackY = MENU_LIST_TOP + 2;
+//     int trackH = MENU_LIST_H - 4;
+//     int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
+//     int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
+
+//     canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
+//     canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
+// }
+
+inline void drawPillMenuCard(int x, int y, int w, int h,
+                             const char *title, const char *subText = nullptr,
+                             bool hasIcon = false, int iconKind = 0, int iconId = 0)
+{
+    int radius = h / 2;
+    const int shadowDy = 3;
+
+    uint16_t shadowCol = tft.color565(34, 76, 146);
+    uint16_t fillCol = tft.color565(248, 250, 252);
+    uint16_t borderCol = tft.color565(135, 178, 220);
+    uint16_t textBlack = TFT_BLACK;
+    uint16_t subBlue = tft.color565(34, 76, 146);
+
+    // 1. 藍色 Shadow（往下偏移 3px）
+    canvas.fillRoundRect(x, y + shadowDy, w, h, radius, shadowCol);
+
+    // 2. 白底圓邊主體
+    canvas.fillRoundRect(x, y, w, h, radius, fillCol);
+    canvas.drawRoundRect(x, y, w, h, radius, borderCol);
+
+    canvas.setTextWrap(false);
+
+    if (hasIcon)
+    {
+        int iconScale = 3;
+        int iconPx = 8 * iconScale; // 24x24
+        int iconX = x + 14;
+        int iconY = y + (h - iconPx) / 2;
+        if (iconKind == 1)
+        {
+            drawItemIcon8(iconX, iconY, iconId, iconScale);
+        }
+        else if (iconKind == 2)
+        {
+            drawFoodIcon8(iconX, iconY, iconId, iconScale);
+        }
+
+        int textX = iconX + iconPx + 10;
+        canvas.setTextColor(textBlack);
+        canvas.setTextSize(2);
+        canvas.setCursor(textX, y + (subText != nullptr ? 7 : (h - 16) / 2));
+        canvas.print(title);
+
+        if (subText != nullptr)
+        {
+            canvas.setTextColor(subBlue);
+            canvas.setTextSize(1);
+            canvas.setCursor(textX, y + 27);
+            canvas.print(subText);
+        }
+    }
+    else
+    {
+        int textW = (int)strlen(title) * 12; // TextSize 2 每字寬 12px
+        int textX = x + (w - textW) / 2;
+        canvas.setTextColor(textBlack);
+        canvas.setTextSize(2);
+        canvas.setCursor(max(x + radius, textX), y + (h - 16) / 2);
+        canvas.print(title);
+    }
+
+    canvas.setTextSize(1);
+}
 
 struct ShopCardEntry
 {
@@ -100,59 +158,50 @@ inline void buildShopEntries(ShopCardEntry entries[4])
     entries[3] = {2, food2, getFoodName(food2), getFoodCost(food2), false};
 }
 
-// 2 欄 Grid，每 Row 高度 68px、間距 6px（步進 74px），可視區 186px 可顯示 2.5 Row
-static const int SHOP_CARD_W = 104;
-static const int SHOP_CARD_H = 68;
-static const int SHOP_ROW_GAP = 6;
-static const int SHOP_ROW_STEP = SHOP_CARD_H + SHOP_ROW_GAP; // 74px
-static const int SHOP_COL_X[2] = {12, 124};
-static const int SHOP_GRID_TOP = 38;
-static const int SHOP_GRID_BOTTOM = 224;
-static const int SHOP_GRID_H = SHOP_GRID_BOTTOM - SHOP_GRID_TOP; // 186px (≈ 2.5 rows)
+// 商店 FullWidth Card 尺寸（白底圓邊＋藍色 Shadow＋黑字）
+static const int SHOP_CARD_X = 18;
+static const int SHOP_CARD_W = 196;
+static const int SHOP_CARD_H = 50;
+static const int SHOP_CARD_GAP = 7;
+static const int SHOP_CARD_STEP = SHOP_CARD_H + SHOP_CARD_GAP; // 57px
+static const int SHOP_LIST_TOP = 46;
+static const int SHOP_LIST_BOTTOM = 218;
+static const int SHOP_LIST_H = SHOP_LIST_BOTTOM - SHOP_LIST_TOP; // 172px
 
-inline int getShopMaxScrollY(int totalRows = 2)
+inline int getShopMaxScrollY(int totalItems = 4)
 {
-    int totalH = totalRows * SHOP_ROW_STEP - SHOP_ROW_GAP;
-    return max(0, totalH - SHOP_GRID_H);
+    if (totalItems <= 0)
+        return 0;
+    int totalH = totalItems * SHOP_CARD_STEP - SHOP_CARD_GAP;
+    return max(0, totalH - SHOP_LIST_H);
 }
 
-inline void formatCardTitle(const char *raw, char out[9])
+inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry &entry,
+                                  bool playBoughtAnim, int frame)
 {
-    if (strcmp(raw, "TREADMILL") == 0)
-    {
-        strcpy(out, "TREADML");
-        return;
-    }
-    strncpy(out, raw, 8);
-    out[8] = '\0';
-}
-
-inline void drawShopCard(int slotIdx, int x, int y, const ShopCardEntry &entry,
-                         bool playBoughtAnim, int frame)
-{
-    int bobY = 0;
-    uint16_t borderCol = tft.color565(225, 155, 55);
-
-    if (playBoughtAnim)
-    {
-        bobY = (frame % 2 == 0) ? -2 : 0;
-        borderCol = TFT_GREEN;
-    }
-    else if (entry.owned)
-    {
-        borderCol = TFT_CYAN;
-    }
-
+    int bobY = playBoughtAnim ? ((frame % 2 == 0) ? -2 : 0) : 0;
     int cy = y + bobY;
-    canvas.fillRoundRect(x, cy, SHOP_CARD_W, SHOP_CARD_H, 8, tft.color565(28, 34, 48));
-    canvas.drawRoundRect(x, cy, SHOP_CARD_W, SHOP_CARD_H, 8, borderCol);
+    int radius = 14;
+    const int shadowDy = 3;
 
-    canvas.setClipRect(x + 2, cy + 2, SHOP_CARD_W - 4, SHOP_CARD_H - 4);
+    uint16_t shadowCol = tft.color565(34, 76, 146);
+    uint16_t fillCol = tft.color565(248, 250, 252);
+    uint16_t borderCol = playBoughtAnim ? tft.color565(25, 155, 75) : tft.color565(135, 178, 220);
 
-    // 左側放 8x8 * 3 = 24x24 圖示，右側放名稱與價格/狀態
+    // 藍色 Shadow
+    canvas.fillRoundRect(x, cy + shadowDy, SHOP_CARD_W, SHOP_CARD_H, radius, shadowCol);
+
+    // 白底圓邊主體
+    canvas.fillRoundRect(x, cy, SHOP_CARD_W, SHOP_CARD_H, radius, fillCol);
+    canvas.drawRoundRect(x, cy, SHOP_CARD_W, SHOP_CARD_H, radius, borderCol);
+
+    canvas.setClipRect(x + 4, cy + 2, SHOP_CARD_W - 8, SHOP_CARD_H - 2);
+    canvas.setTextWrap(false);
+
+    // 左側圖示（8x8 * 3 = 24x24）
     const int iconScale = 3;
     const int iconPx = 8 * iconScale;
-    int iconX = x + 6;
+    int iconX = x + 12;
     int iconY = cy + (SHOP_CARD_H - iconPx) / 2;
     if (entry.kind == 1)
     {
@@ -163,59 +212,57 @@ inline void drawShopCard(int slotIdx, int x, int y, const ShopCardEntry &entry,
         drawFoodIcon8(iconX, iconY, entry.id, iconScale);
     }
 
-    char titleBuf[9];
-    formatCardTitle(entry.name, titleBuf);
+    // 品名（黑字）
+    canvas.setTextSize(2);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(x + 44, cy + 10);
+    canvas.print(entry.name);
 
-    canvas.setTextWrap(false);
+    // 副標或狀態（黑字／已購提示）
     canvas.setTextSize(1);
-    canvas.setTextColor(TFT_WHITE);
-    canvas.setCursor(x + 36, cy + 12);
-    canvas.print(titleBuf);
-
-    int footY = cy + 34;
     if (playBoughtAnim)
     {
-        const char *animTxt = (frame % 2 == 0) ? "BOUGHT!" : "OK!";
-        canvas.setTextSize(2);
-        canvas.setTextColor(TFT_GREEN);
-        canvas.setCursor(x + 36, footY);
-        canvas.print(animTxt);
-
-        int sparkY = cy + 6 - ((frame % 3) * 2);
-        canvas.fillRect(x + SHOP_CARD_W - 12, max(cy + 4, sparkY), 6, 6, TFT_YELLOW);
+        canvas.setTextColor(tft.color565(20, 130, 60));
+        canvas.setCursor(x + 44, cy + 32);
+        canvas.print((frame % 2 == 0) ? "BOUGHT!" : "ADDED!");
     }
     else if (entry.owned)
     {
-        canvas.setTextSize(2);
-        canvas.setTextColor(TFT_CYAN);
-        canvas.setCursor(x + 36, footY);
+        canvas.setTextColor(tft.color565(34, 76, 146));
+        canvas.setCursor(x + 44, cy + 32);
         canvas.print("OWNED");
     }
     else
     {
-        char priceBuf[12];
-        snprintf(priceBuf, sizeof(priceBuf), "$%d", entry.price);
-        canvas.setTextSize(2);
-        canvas.setTextColor(TFT_YELLOW);
-        canvas.setCursor(x + 36, footY);
-        canvas.print(priceBuf);
+        canvas.setTextColor(TFT_BLACK);
+        canvas.setCursor(x + 44, cy + 32);
+        canvas.print(entry.kind == 1 ? "ITEM" : "FOOD");
     }
+
+    // 右側價格（黑字）
+    char priceBuf[12];
+    snprintf(priceBuf, sizeof(priceBuf), "$%d", entry.price);
+    int priceW = (int)strlen(priceBuf) * 12;
+    canvas.setTextSize(2);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(x + SHOP_CARD_W - priceW - 12, cy + (SHOP_CARD_H - 16) / 2);
+    canvas.print(priceBuf);
 
     canvas.clearClipRect();
     canvas.setTextSize(1);
     (void)slotIdx;
 }
 
-inline void drawShopScrollBar(int totalRows = 2)
+inline void drawShopScrollBar(int totalItems = 4)
 {
-    int maxScroll = getShopMaxScrollY(totalRows);
+    int maxScroll = getShopMaxScrollY(totalItems);
     if (maxScroll <= 0)
         return;
 
     int trackX = 232;
-    int trackY = SHOP_GRID_TOP + 2;
-    int trackH = SHOP_GRID_H - 4;
-    int thumbH = max(20, (trackH * SHOP_GRID_H) / (maxScroll + SHOP_GRID_H));
+    int trackY = SHOP_LIST_TOP + 2;
+    int trackH = SHOP_LIST_H - 4;
+    int thumbH = max(20, (trackH * SHOP_LIST_H) / (maxScroll + SHOP_LIST_H));
     int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
 
     canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
@@ -226,16 +273,17 @@ inline void renderItemSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-    canvas.fillRoundRect(24, 6, 192, 26, 8, tft.color565(14, 20, 32));
-    canvas.setTextColor(TFT_CYAN);
+    // 商店頂部只顯示錢包剩額（白底圓邊＋藍色 Shadow＋黑字）
+    canvas.fillRoundRect(48, 8, 144, 24, 10, tft.color565(34, 76, 146));
+    canvas.fillRoundRect(48, 6, 144, 24, 10, tft.color565(248, 250, 252));
+    canvas.drawRoundRect(48, 6, 144, 24, 10, tft.color565(135, 178, 220));
+    char coinBuf[16];
+    snprintf(coinBuf, sizeof(coinBuf), "$%d", myPet.coins);
+    int coinW = (int)strlen(coinBuf) * 12;
     canvas.setTextSize(2);
-    canvas.setCursor(44, 11);
-    canvas.print("SHOP");
-
-    canvas.setTextSize(2);
-    canvas.setTextColor(TFT_YELLOW);
-    canvas.setCursor(124, 11);
-    canvas.printf("$%d", myPet.coins);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setCursor(48 + (144 - coinW) / 2, 10);
+    canvas.print(coinBuf);
 
     ShopCardEntry entries[4];
     buildShopEntries(entries);
@@ -247,24 +295,22 @@ inline void renderItemSelectPage()
         lastBoughtSlotIdx = -1;
     }
 
-    const int totalRows = 2;
-    menuScrollY = constrain(menuScrollY, 0, getShopMaxScrollY(totalRows));
+    const int totalItems = 4;
+    menuScrollY = constrain(menuScrollY, 0, getShopMaxScrollY(totalItems));
 
-    canvas.setClipRect(10, SHOP_GRID_TOP, 218, SHOP_GRID_H);
-    for (int i = 0; i < 4; i++)
+    canvas.setClipRect(14, SHOP_LIST_TOP, 212, SHOP_LIST_H + 3);
+    for (int i = 0; i < totalItems; i++)
     {
-        int col = i % 2;
-        int row = i / 2;
-        int cy = SHOP_GRID_TOP + row * SHOP_ROW_STEP - menuScrollY;
-        if (cy + SHOP_CARD_H < SHOP_GRID_TOP || cy > SHOP_GRID_BOTTOM)
+        int cy = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
+        if (cy + SHOP_CARD_H + 3 < SHOP_LIST_TOP || cy > SHOP_LIST_BOTTOM + 3)
             continue;
 
         bool playThis = (animActive && lastBoughtSlotIdx == i);
-        drawShopCard(i, SHOP_COL_X[col], cy, entries[i], playThis, animFrame);
+        drawShopFullWidthCard(i, SHOP_CARD_X, cy, entries[i], playThis, animFrame);
     }
     canvas.clearClipRect();
 
-    drawShopScrollBar(totalRows);
+    drawShopScrollBar(totalItems);
 
     canvas.fillRoundRect(60, 232, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);
@@ -276,12 +322,6 @@ inline void renderItemSelectPage()
 inline void renderFeedSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
-
-    canvas.fillRoundRect(36, 6, 168, 26, 8, tft.color565(14, 20, 32));
-    canvas.setTextColor(TFT_YELLOW);
-    canvas.setTextSize(2);
-    canvas.setCursor(74, 11);
-    canvas.print("FEED");
 
     bool isHuman = (myPet.type == 2);
     int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
@@ -297,36 +337,27 @@ inline void renderFeedSelectPage()
 
     if (validCount == 0)
     {
-        canvas.fillRoundRect(22, 92, 196, 48, 10, tft.color565(16, 24, 38));
+        canvas.fillRoundRect(20, 96, 200, 44, 12, tft.color565(34, 76, 146));
+        canvas.fillRoundRect(20, 93, 200, 44, 12, tft.color565(248, 250, 252));
         canvas.setTextSize(1);
-        canvas.setTextColor(TFT_LIGHTGREY);
-        canvas.setCursor(42, 112);
+        canvas.setTextColor(TFT_BLACK);
+        canvas.setCursor(38, 110);
         canvas.print("NO FOOD IN BAG (BUY IN ITEM)");
     }
     else
     {
         menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(validCount));
-        canvas.setClipRect(16, MENU_LIST_TOP, 208, MENU_LIST_H);
+        canvas.setClipRect(14, MENU_LIST_TOP, 212, MENU_LIST_H + 3);
         for (int i = 0; i < validCount; i++)
         {
             int fid = validFoods[i];
             int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
-            if (iy + MENU_ITEM_H < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM)
+            if (iy + MENU_ITEM_H + 3 < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM + 3)
                 continue;
 
-            canvas.fillRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(24, 34, 52));
-            canvas.drawRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(235, 155, 65));
-            drawFoodIcon8(46, iy + 24, fid, 3);
-
-            canvas.setTextSize(2);
-            canvas.setTextColor(TFT_WHITE);
-            canvas.setCursor(70, iy + 8);
-            canvas.print(getFoodName(fid));
-
-            canvas.setTextSize(1);
-            canvas.setTextColor(TFT_CYAN);
-            canvas.setCursor(70, iy + 30);
-            canvas.printf("QTY: x%d  +%d HUN", myPet.foodQty[fid], getFoodHungerGain(fid));
+            char subBuf[24];
+            snprintf(subBuf, sizeof(subBuf), "QTY x%d  +%d HUN", myPet.foodQty[fid], getFoodHungerGain(fid));
+            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, getFoodName(fid), subBuf, true, 2, fid);
         }
         canvas.clearClipRect();
         drawMenuScrollBar(validCount);
@@ -343,12 +374,6 @@ inline void renderPlayItemSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-    canvas.fillRoundRect(24, 6, 192, 26, 8, tft.color565(14, 20, 32));
-    canvas.setTextColor(TFT_GREEN);
-    canvas.setTextSize(2);
-    canvas.setCursor(myPet.type == 2 ? 66 : 86, 11);
-    canvas.print(myPet.type == 2 ? "WORKOUT" : "PLAY");
-
     int bagIds[MAX_BAG_ITEMS];
     int bagCount = 0;
     for (int i = 0; i < MAX_BAG_ITEMS; i++)
@@ -361,33 +386,21 @@ inline void renderPlayItemSelectPage()
     int totalItems = bagCount + 1;
     menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(totalItems));
 
-    canvas.setClipRect(16, MENU_LIST_TOP, 208, MENU_LIST_H);
+    canvas.setClipRect(14, MENU_LIST_TOP, 212, MENU_LIST_H + 3);
     for (int i = 0; i < totalItems; i++)
     {
         int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
-        if (iy + MENU_ITEM_H < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM)
+        if (iy + MENU_ITEM_H + 3 < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM + 3)
             continue;
 
         if (i < bagCount)
         {
             int id = bagIds[i];
-            canvas.fillRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(24, 38, 52));
-            canvas.drawRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(80, 210, 140));
-            drawItemIcon8(46, iy + 24, id, 3);
-
-            canvas.setTextSize(2);
-            canvas.setTextColor(TFT_WHITE);
-            canvas.setCursor(70, iy + 16);
-            canvas.print(getItemName(id));
+            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, getItemName(id), nullptr, true, 1, id);
         }
         else
         {
-            canvas.fillRoundRect(22, iy, 196, MENU_ITEM_H, 10, tft.color565(48, 62, 84));
-            canvas.drawRoundRect(22, iy, 196, MENU_ITEM_H, 10, TFT_LIGHTGREY);
-            canvas.setTextSize(2);
-            canvas.setTextColor(TFT_WHITE);
-            canvas.setCursor(44, iy + 16);
-            canvas.print(myPet.type == 2 ? "FREE WORKOUT" : "JUST PLAY");
+            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, (myPet.type == 2) ? "WORKOUT" : "PLAY");
         }
     }
     canvas.clearClipRect();
