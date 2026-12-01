@@ -5,6 +5,15 @@
 #include <sys/time.h>
 #include <time.h>
 #include <math.h>
+#include <lvgl.h>
+
+extern "C"
+{
+#include "ui/ui.h"
+  extern lv_obj_t *ui_WatchScreen;
+  extern lv_obj_t *ui_BgPetScreen;
+  extern lv_obj_t *ui_MainBg;
+}
 
 // ==========================================
 // 0. Wi-Fi、NTP 與時間設定
@@ -108,6 +117,7 @@ Preferences prefs;
 enum ScreenState
 {
   STATE_SELECT,
+  STATE_RESET_GREETING,
   STATE_RENAME,
   STATE_LV_UI,
   STATE_MAIN,
@@ -174,6 +184,7 @@ void drawMenuScrollBar(int itemCount)
 
 #include "sprites.h"
 #include "ui_cards.h"
+#include "reset_anim.h"
 #include "evolution.h"
 #include "animations.h"
 #include "earn_game.h"
@@ -200,6 +211,7 @@ unsigned long lastHappyDecayTime = 0;
 unsigned long lastStageCheckTime = 0;
 unsigned long elapsedStageMs = 0;
 unsigned long lastAnimTime = 0;
+unsigned long lastLvTickTime = 0;
 unsigned long actionEndTime = 0;
 String currentAction = "IDLE";
 int animFrame = 0;
@@ -221,6 +233,7 @@ static int lastRenderedHunger = -1;
 static int lastRenderedHappy = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
+static bool lastRenderedWakeGift = false;
 
 // 第一層（錶面、Main、Stats、Act）底部左右按鈕座標
 static const int NAV_BTN_Y = 232;
@@ -235,9 +248,13 @@ static const int NAV_BTN_W = 80;
 bool readCurrentLocalTime(int &hh, int &mm, int &ss, int &day, unsigned long now);
 const uint16_t *getBackgroundForHour(int hh);
 void syncTimeByWiFi();
+void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p);
+void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data);
+void pumpLVGLTicks();
+void initSquareLineUI();
+void renderWatchFacePage();
 void markMainScreenDirty();
-void renderWatchPage();
-void renderPetMainPage();
+void renderPetOnSquareLineScreen();
 const char *getItemName(int itemId);
 int getItemCost(int itemId);
 bool hasItemInBag(int itemId);
@@ -250,7 +267,6 @@ int getFoodHappyGain(int foodId);
 void startPlayOrWorkout(int itemId);
 void savePet();
 void loadPet();
-void resetPetData();
 void enterSleepMode();
 void wakeUpFromSleep();
 void resetMenuScroll();
@@ -372,6 +388,44 @@ void syncTimeByWiFi()
 }
 
 // ==========================================
+// 5. bgWatch240x280 指針錶盤與 STATE_MAIN Pixel Art 合成
+// ==========================================
+static const uint16_t LV_BUF_PIXELS = 240 * 40;
+static lv_color_t lv_buf_1[LV_BUF_PIXELS];
+
+void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *color_p)
+{
+  uint32_t w = (area->x2 - area->x1 + 1);
+  uint32_t h = (area->y2 - area->y1 + 1);
+
+  tft.startWrite();
+  tft.setAddrWindow(area->x1, area->y1, w, h);
+  tft.writePixels((uint16_t *)color_p, w * h, false);
+  tft.endWrite();
+
+  lv_disp_flush_ready(disp);
+}
+
+void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data)
+{
+  (void)indev_driver;
+  data->state = LV_INDEV_STATE_REL;
+}
+
+void pumpLVGLTicks()
+{
+  unsigned long now = millis();
+  if (lastLvTickTime == 0)
+    lastLvTickTime = now;
+  uint32_t elapsed = now - lastLvTickTime;
+  if (elapsed > 0)
+  {
+    lv_tick_inc(elapsed);
+    lastLvTickTime = now;
+  }
+}
+
+// ==========================================
 // 5. 錶面與主畫面渲染 (HydroConquest 指針風格)
 // ==========================================
 static void ptRot(int cx, int cy, float rad, float along, float perp, int &outX, int &outY)
@@ -388,7 +442,6 @@ static void drawHydroHourHand(int cx, int cy, float angleDeg)
   uint16_t bezelCol = tft.color565(215, 224, 234);
   uint16_t lumeCol = tft.color565(245, 252, 255);
 
-  // 銀色外框多邊形：尾端配重 -> 頸部 -> 菱形寬部 -> 收尖針尖
   int bx0, by0, bx1, by1, bx2, by2, bx3, by3, bx4, by4, bx5, by5, bx6, by6;
   ptRot(cx, cy, rad, -12.0f, -2.5f, bx0, by0);
   ptRot(cx, cy, rad, 18.0f, -2.5f, bx1, by1);
@@ -404,7 +457,6 @@ static void drawHydroHourHand(int cx, int cy, float angleDeg)
   canvas.fillTriangle(bx1, by1, bx3, by3, bx4, by4, bezelCol);
   canvas.fillTriangle(bx1, by1, bx4, by4, bx5, by5, bezelCol);
 
-  // 白色夜光填充（菱形段與前段）
   int lx0, ly0, lx1, ly1, lx2, ly2, lx3, ly3;
   ptRot(cx, cy, rad, 20.5f, 0.0f, lx0, ly0);
   ptRot(cx, cy, rad, 27.0f, -4.5f, lx1, ly1);
@@ -421,7 +473,6 @@ static void drawHydroMinuteHand(int cx, int cy, float angleDeg)
   uint16_t bezelCol = tft.color565(220, 228, 238);
   uint16_t lumeCol = tft.color565(245, 252, 255);
 
-  // 細長劍形分針外框（長度 74px）
   int bx0, by0, bx1, by1, bx2, by2, bx3, by3;
   ptRot(cx, cy, rad, -14.0f, -2.2f, bx0, by0);
   ptRot(cx, cy, rad, 64.0f, -2.6f, bx1, by1);
@@ -431,7 +482,6 @@ static void drawHydroMinuteHand(int cx, int cy, float angleDeg)
   canvas.fillTriangle(bx0, by0, bx1, by1, bx3, by3, bezelCol);
   canvas.fillTriangle(bx1, by1, bx2, by2, bx3, by3, bezelCol);
 
-  // 夜光內填段
   int lx0, ly0, lx1, ly1, lx2, ly2, lx3, ly3;
   ptRot(cx, cy, rad, 14.0f, -1.2f, lx0, ly0);
   ptRot(cx, cy, rad, 62.0f, -1.3f, lx1, ly1);
@@ -458,7 +508,7 @@ static void drawHydroSecondHand(int cx, int cy, float angleDeg)
   canvas.fillCircle(ringX, ringY, 2, ringFill);
 }
 
-void renderWatchPage()
+void renderWatchFacePage()
 {
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
@@ -477,8 +527,6 @@ void renderWatchPage()
   else
     snprintf(dayBuf, sizeof(dayBuf), "--");
 
-  // 3 點鐘內側日期窗對齊
-
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_BLACK);
   canvas.setCursor(190, 133);
@@ -488,7 +536,6 @@ void renderWatchPage()
   drawHydroMinuteHand(cx, cy, minAngle);
   drawHydroSecondHand(cx, cy, secAngle);
 
-  // 中心軸蓋
   canvas.fillCircle(cx, cy, 5, tft.color565(215, 224, 234));
   canvas.fillCircle(cx, cy, 2, tft.color565(30, 36, 44));
 
@@ -501,11 +548,14 @@ void markMainScreenDirty()
   mainScreenDirty = true;
 }
 
-void renderPetMainPage()
+void renderPetOnSquareLineScreen()
 {
+  pumpLVGLTicks();
+
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
   const uint16_t *bgPtr = getBackgroundForHour(hh);
+  bool giftNow = isWakeGiftActive();
 
   bool stateChanged =
       mainScreenDirty ||
@@ -515,7 +565,8 @@ void renderPetMainPage()
       (myPet.hunger != lastRenderedHunger) ||
       (myPet.happiness != lastRenderedHappy) ||
       (myPet.coins != lastRenderedCoins) ||
-      (myPet.stage != lastRenderedStage);
+      (myPet.stage != lastRenderedStage) ||
+      (giftNow != lastRenderedWakeGift);
 
   if (!stateChanged)
   {
@@ -524,7 +575,10 @@ void renderPetMainPage()
 
   canvas.pushImage(0, 0, 240, 280, bgPtr);
   drawPetCharacter(120, 174, myPet.type, currentAction, animFrame, 1.35f);
-  drawWakeGiftOverlay(156, 118, animFrame);
+  if (giftNow)
+  {
+    drawWakeGiftOverlay(156, 118, animFrame);
+  }
   drawBottomNavButtons(true, "< CLOCK", true, "STATS >");
   canvas.pushSprite(0, 0);
 
@@ -536,10 +590,36 @@ void renderPetMainPage()
   lastRenderedHappy = myPet.happiness;
   lastRenderedCoins = myPet.coins;
   lastRenderedStage = myPet.stage;
+  lastRenderedWakeGift = giftNow;
+}
+
+void initSquareLineUI()
+{
+  lv_init();
+
+  static lv_disp_draw_buf_t draw_buf;
+  lv_disp_draw_buf_init(&draw_buf, lv_buf_1, NULL, LV_BUF_PIXELS);
+
+  static lv_disp_drv_t disp_drv;
+  lv_disp_drv_init(&disp_drv);
+  disp_drv.hor_res = 240;
+  disp_drv.ver_res = 280;
+  disp_drv.flush_cb = my_disp_flush;
+  disp_drv.draw_buf = &draw_buf;
+  lv_disp_drv_register(&disp_drv);
+
+  static lv_indev_drv_t indev_drv;
+  lv_indev_drv_init(&indev_drv);
+  indev_drv.type = LV_INDEV_TYPE_POINTER;
+  indev_drv.read_cb = my_touchpad_read;
+  lv_indev_drv_register(&indev_drv);
+
+  ui_init();
+  lastLvTickTime = millis();
 }
 
 // ==========================================
-// 6. 永久道具、可重複食物、存檔、重置與休眠
+// 6. 永久道具、可重複食物、存檔與休眠
 // ==========================================
 const char *getItemName(int itemId)
 {
@@ -740,36 +820,6 @@ void loadPet()
   prefs.end();
 }
 
-void resetPetData()
-{
-  prefs.begin("tamagotchi", false);
-  prefs.clear();
-  prefs.end();
-
-  myPet.initialized = false;
-  myPet.type = 0;
-  myPet.stage = 0;
-  memset(myPet.name, 0, sizeof(myPet.name));
-  strcpy(myPet.name, "MOCHI");
-  myPet.hunger = 80;
-  myPet.happiness = 80;
-  myPet.coins = 2000;
-  memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
-  memset(myPet.foodQty, 0, sizeof(myPet.foodQty));
-
-  activePlayItem = 0;
-  lastBoughtSlotIdx = -1;
-  elapsedStageMs = 0;
-  currentAction = "IDLE";
-  animFrame = 0;
-  petDistance = 0;
-  nameCharIdx = 0;
-  confirmResetPet = false;
-  resetMenuScroll();
-
-  currentState = STATE_SELECT;
-}
-
 void enterSleepMode()
 {
   if (isSleeping)
@@ -796,6 +846,7 @@ void wakeUpFromSleep()
   lastStageCheckTime = millis();
   wakeIgnoreTouchUntil = millis() + 350;
   tft.setBrightness(200);
+  lastLvTickTime = millis();
   triggerWakeGift(millis());
   markMainScreenDirty();
 }
@@ -852,7 +903,8 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
 
   if (currentState == STATE_LV_UI)
   {
-    if (hitRight)
+    // 錶面左下或右下皆可回到 MAIN
+    if (hitLeft || hitRight)
     {
       markMainScreenDirty();
       currentState = STATE_MAIN;
@@ -1095,15 +1147,22 @@ void renderSettingsPage()
 
 void renderUI()
 {
+  if (currentState == STATE_RESET_GREETING)
+  {
+    renderResetGreetingCardsPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+
   if (currentState == STATE_LV_UI)
   {
-    renderWatchPage();
+    renderWatchFacePage();
     return;
   }
 
   if (currentState == STATE_MAIN)
   {
-    renderPetMainPage();
+    renderPetOnSquareLineScreen();
     return;
   }
 
@@ -1245,7 +1304,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     }
     else
     {
-      resetPetData();
+      resetPetToFactorySelect();
     }
     return;
   }
@@ -1368,6 +1427,12 @@ void handleTouch()
   uint16_t tx, ty;
   bool touching = tft.getTouch(&tx, &ty);
 
+  if (currentState == STATE_RESET_GREETING)
+  {
+    wasTouching = touching;
+    return;
+  }
+
   if (touching)
   {
     if (isSleeping)
@@ -1409,15 +1474,16 @@ void handleTouch()
         return;
       }
 
-      // 第一層頁面先檢查底部左右按鈕
       if ((currentState == STATE_LV_UI || currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
           handleBottomNavTouch(tx, ty))
       {
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
         swipeHandled = true;
         return;
       }
 
-      // FullWidth 商店捲動起點
       if (currentState == STATE_ITEM_SELECT && (int)ty >= SHOP_LIST_TOP && (int)ty <= SHOP_LIST_BOTTOM)
       {
         menuDragging = true;
@@ -1430,7 +1496,6 @@ void handleTouch()
         return;
       }
 
-      // 單欄列表捲動起點
       if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
           (int)ty >= MENU_LIST_TOP && (int)ty <= MENU_LIST_BOTTOM)
       {
@@ -1451,13 +1516,23 @@ void handleTouch()
           int by = 36 + i * 58;
           if ((int)ty >= by && (int)ty <= by + 46)
           {
+            unsigned long tNow = millis();
             myPet.type = i;
             myPet.stage = 0;
             elapsedStageMs = 0;
             memset(myPet.name, 0, sizeof(myPet.name));
             strcpy(myPet.name, "MOCHI ");
             nameCharIdx = 0;
-            currentState = STATE_RENAME;
+            myPet.initialized = true;
+            savePet();
+            startPostSelectGreetingAnim(tNow);
+            resetGreetingAnimActive = true;
+            resetGreetingStartMs = tNow;
+            currentState = STATE_RESET_GREETING;
+            lastTouchX = tx;
+            lastTouchY = ty;
+            wasTouching = true;
+            return;
           }
         }
       }
@@ -1670,6 +1745,7 @@ void setup()
   tft.setBrightness(200);
   canvas.createSprite(240, 280);
 
+  initSquareLineUI();
   loadPet();
   unsigned long t0 = millis();
   lastActivityTime = t0;
@@ -1686,13 +1762,24 @@ void loop()
   unsigned long now = millis();
 
   handleTouch();
-  updateWakeGift(now);
+
+  unsigned long effectiveResetDuration = (RESET_ANIM_DURATION_MS > 0) ? RESET_ANIM_DURATION_MS : 4000;
+  if (currentState == STATE_RESET_GREETING &&
+      (!isResetGreetingAnimActive() || (now - resetGreetingStartMs >= effectiveResetDuration)))
+  {
+    resetGreetingAnimActive = false;
+    markMainScreenDirty();
+    currentState = STATE_MAIN;
+  }
+
+  bool inGreeting = (currentState == STATE_RESET_GREETING);
+
   if (lastStageCheckTime == 0)
     lastStageCheckTime = now;
   unsigned long dtStage = now - lastStageCheckTime;
   lastStageCheckTime = now;
 
-  if (!isWakeGiftActive() && currentAction != "IDLE" && now > actionEndTime)
+  if (!isSleeping && !inGreeting && myPet.initialized && myPet.stage < MAX_STAGE)
   {
     elapsedStageMs += dtStage;
     if (elapsedStageMs >= EVOLVE_INTERVAL_MS)
@@ -1703,7 +1790,7 @@ void loop()
     }
   }
 
-  if (!isSleeping && myPet.initialized)
+  if (!isSleeping && !inGreeting && myPet.initialized)
   {
     unsigned long hInterval = getHungerDecayIntervalMs(myPet.type, myPet.stage);
     unsigned long cInterval = getHappyDecayIntervalMs(myPet.type, myPet.stage);
@@ -1722,7 +1809,8 @@ void loop()
     }
   }
 
-  if (!isSleeping && !wifiSyncBusy && currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
+  if (!isSleeping && !inGreeting && !wifiSyncBusy &&
+      currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
   {
     enterSleepMode();
     return;
@@ -1734,7 +1822,17 @@ void loop()
     return;
   }
 
-  if (currentState == STATE_EARN)
+  updateWakeGift(now);
+
+  if (!inGreeting && currentState == STATE_LV_UI)
+  {
+    pumpLVGLTicks();
+    renderWatchFacePage();
+    delay(20);
+    return;
+  }
+
+  if (!inGreeting && currentState == STATE_EARN)
   {
     updateEarnMiniGame(now);
   }
@@ -1745,7 +1843,7 @@ void loop()
     animFrame = (animFrame + 1) % 4;
   }
 
-  if (currentAction != "IDLE" && now > actionEndTime)
+  if (!inGreeting && !isWakeGiftActive() && currentAction != "IDLE" && now > actionEndTime)
   {
     currentAction = "IDLE";
     if (activePlayItem > 0)

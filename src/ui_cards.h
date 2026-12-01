@@ -29,7 +29,7 @@ extern int animFrame;
 extern int lastBoughtSlotIdx;
 extern unsigned long lastBoughtAnimMs;
 
-// 由 main.cpp 定義的可視列表區與捲動變數
+// 由 main.cpp 定義的可視列表區、捲動變數與共用函式
 extern const int MENU_LIST_TOP;
 extern const int MENU_LIST_BOTTOM;
 extern const int MENU_LIST_H;
@@ -37,9 +37,13 @@ extern const int MENU_ITEM_H;
 extern const int MENU_ITEM_GAP;
 extern const int MENU_ITEM_STEP;
 extern int menuScrollY;
-
 extern int getMaxMenuScrollY(int itemCount);
 extern void drawMenuScrollBar(int itemCount);
+
+// 由 reset_anim.h 提供的逐行下降置中繪圖函式
+extern void drawResetGreetingLineInCard(int lineIdx, int x, int y, int w, int h,
+                                        uint16_t textColor, uint8_t textSize);
+
 extern int getFoodHungerGain(int foodId);
 extern const char *getItemName(int itemId);
 extern int getItemCost(int itemId);
@@ -47,33 +51,11 @@ extern bool hasItemInBag(int itemId);
 extern const char *getFoodName(int foodId);
 extern int getFoodCost(int foodId);
 
-// inline int getMaxMenuScrollY(int itemCount)
-// {
-//     if (itemCount <= 0)
-//         return 0;
-//     int totalH = itemCount * MENU_ITEM_STEP - MENU_ITEM_GAP;
-//     return max(0, totalH - MENU_LIST_H);
-// }
-
-// inline void drawMenuScrollBar(int itemCount)
-// {
-//     int maxScroll = getMaxMenuScrollY(itemCount);
-//     if (maxScroll <= 0)
-//         return;
-
-//     int trackX = 232;
-//     int trackY = MENU_LIST_TOP + 2;
-//     int trackH = MENU_LIST_H - 4;
-//     int thumbH = max(20, (trackH * MENU_LIST_H) / (maxScroll + MENU_LIST_H));
-//     int thumbY = trackY + ((trackH - thumbH) * menuScrollY) / maxScroll;
-
-//     canvas.fillRoundRect(trackX, trackY, 4, trackH, 2, tft.color565(28, 36, 50));
-//     canvas.fillRoundRect(trackX, thumbY, 4, thumbH, 2, TFT_CYAN);
-// }
-
+// Menu List 的 ItemCard（白底圓邊＋藍色 Shadow＋黑字，支援 greetingLineIdx 載入下降置中動畫）
 inline void drawPillMenuCard(int x, int y, int w, int h,
                              const char *title, const char *subText = nullptr,
-                             bool hasIcon = false, int iconKind = 0, int iconId = 0)
+                             bool hasIcon = false, int iconKind = 0, int iconId = 0,
+                             int greetingLineIdx = -1)
 {
     int radius = h / 2;
     const int shadowDy = 3;
@@ -90,6 +72,13 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
     // 2. 白底圓邊主體
     canvas.fillRoundRect(x, y, w, h, radius, fillCol);
     canvas.drawRoundRect(x, y, w, h, radius, borderCol);
+
+    // 3. 若此 ItemCard 載入 reset_anim.h 的四行下降置中文字動畫
+    if (greetingLineIdx >= 0)
+    {
+        drawResetGreetingLineInCard(greetingLineIdx, x, y, w, h, textBlack, 1);
+        return;
+    }
 
     canvas.setTextWrap(false);
 
@@ -158,7 +147,7 @@ inline void buildShopEntries(ShopCardEntry entries[4])
     entries[3] = {2, food2, getFoodName(food2), getFoodCost(food2), false};
 }
 
-// 商店 FullWidth Card 尺寸（白底圓邊＋藍色 Shadow＋黑字）
+// 商店 FullWidth Card 尺寸（白底圓邊＋藍色 Shadow＋黑字，外圍左右 16px Padding）
 static const int SHOP_CARD_X = 18;
 static const int SHOP_CARD_W = 196;
 static const int SHOP_CARD_H = 50;
@@ -201,7 +190,7 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     // 左側圖示（8x8 * 3 = 24x24）
     const int iconScale = 3;
     const int iconPx = 8 * iconScale;
-    int iconX = x + 12;
+    int iconX = x + 10;
     int iconY = cy + (SHOP_CARD_H - iconPx) / 2;
     if (entry.kind == 1)
     {
@@ -215,7 +204,7 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     // 品名（黑字）
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_BLACK);
-    canvas.setCursor(x + 44, cy + 10);
+    canvas.setCursor(x + 40, cy + 9);
     canvas.print(entry.name);
 
     // 副標或狀態（黑字／已購提示）
@@ -223,19 +212,19 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     if (playBoughtAnim)
     {
         canvas.setTextColor(tft.color565(20, 130, 60));
-        canvas.setCursor(x + 44, cy + 32);
+        canvas.setCursor(x + 40, cy + 31);
         canvas.print((frame % 2 == 0) ? "BOUGHT!" : "ADDED!");
     }
     else if (entry.owned)
     {
         canvas.setTextColor(tft.color565(34, 76, 146));
-        canvas.setCursor(x + 44, cy + 32);
+        canvas.setCursor(x + 40, cy + 31);
         canvas.print("OWNED");
     }
     else
     {
         canvas.setTextColor(TFT_BLACK);
-        canvas.setCursor(x + 44, cy + 32);
+        canvas.setCursor(x + 40, cy + 31);
         canvas.print(entry.kind == 1 ? "ITEM" : "FOOD");
     }
 
@@ -245,7 +234,7 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     int priceW = (int)strlen(priceBuf) * 12;
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_BLACK);
-    canvas.setCursor(x + SHOP_CARD_W - priceW - 12, cy + (SHOP_CARD_H - 16) / 2);
+    canvas.setCursor(x + SHOP_CARD_W - priceW - 10, cy + (SHOP_CARD_H - 16) / 2);
     canvas.print(priceBuf);
 
     canvas.clearClipRect();
@@ -259,7 +248,7 @@ inline void drawShopScrollBar(int totalItems = 4)
     if (maxScroll <= 0)
         return;
 
-    int trackX = 232;
+    int trackX = 220;
     int trackY = SHOP_LIST_TOP + 2;
     int trackH = SHOP_LIST_H - 4;
     int thumbH = max(20, (trackH * SHOP_LIST_H) / (maxScroll + SHOP_LIST_H));
@@ -273,16 +262,16 @@ inline void renderItemSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-    // 商店頂部只顯示錢包剩額（白底圓邊＋藍色 Shadow＋黑字）
-    canvas.fillRoundRect(48, 8, 144, 24, 10, tft.color565(34, 76, 146));
-    canvas.fillRoundRect(48, 6, 144, 24, 10, tft.color565(248, 250, 252));
-    canvas.drawRoundRect(48, 6, 144, 24, 10, tft.color565(135, 178, 220));
+    // 商店頂部只顯示錢包剩額（白底圓邊＋藍色 Shadow＋黑字，頂部 14px Padding）
+    canvas.fillRoundRect(48, 17, 144, 24, 10, tft.color565(34, 76, 146));
+    canvas.fillRoundRect(48, 14, 144, 24, 10, tft.color565(248, 250, 252));
+    canvas.drawRoundRect(48, 14, 144, 24, 10, tft.color565(135, 178, 220));
     char coinBuf[16];
     snprintf(coinBuf, sizeof(coinBuf), "$%d", myPet.coins);
     int coinW = (int)strlen(coinBuf) * 12;
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_BLACK);
-    canvas.setCursor(48 + (144 - coinW) / 2, 10);
+    canvas.setCursor(48 + (144 - coinW) / 2, 18);
     canvas.print(coinBuf);
 
     ShopCardEntry entries[4];
@@ -298,7 +287,7 @@ inline void renderItemSelectPage()
     const int totalItems = 4;
     menuScrollY = constrain(menuScrollY, 0, getShopMaxScrollY(totalItems));
 
-    canvas.setClipRect(14, SHOP_LIST_TOP, 212, SHOP_LIST_H + 3);
+    canvas.setClipRect(16, SHOP_LIST_TOP, 204, SHOP_LIST_H + 3);
     for (int i = 0; i < totalItems; i++)
     {
         int cy = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
@@ -312,10 +301,10 @@ inline void renderItemSelectPage()
 
     drawShopScrollBar(totalItems);
 
-    canvas.fillRoundRect(60, 232, 120, 36, 10, tft.color565(140, 45, 55));
+    canvas.fillRoundRect(60, 228, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_WHITE);
-    canvas.setCursor(92, 242);
+    canvas.setCursor(92, 238);
     canvas.print("BACK");
 }
 
@@ -337,17 +326,17 @@ inline void renderFeedSelectPage()
 
     if (validCount == 0)
     {
-        canvas.fillRoundRect(20, 96, 200, 44, 12, tft.color565(34, 76, 146));
-        canvas.fillRoundRect(20, 93, 200, 44, 12, tft.color565(248, 250, 252));
+        canvas.fillRoundRect(18, 96, 204, 44, 12, tft.color565(34, 76, 146));
+        canvas.fillRoundRect(18, 93, 204, 44, 12, tft.color565(248, 250, 252));
         canvas.setTextSize(1);
         canvas.setTextColor(TFT_BLACK);
-        canvas.setCursor(38, 110);
+        canvas.setCursor(36, 110);
         canvas.print("NO FOOD IN BAG (BUY IN ITEM)");
     }
     else
     {
         menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(validCount));
-        canvas.setClipRect(14, MENU_LIST_TOP, 212, MENU_LIST_H + 3);
+        canvas.setClipRect(16, MENU_LIST_TOP, 204, MENU_LIST_H + 3);
         for (int i = 0; i < validCount; i++)
         {
             int fid = validFoods[i];
@@ -357,16 +346,16 @@ inline void renderFeedSelectPage()
 
             char subBuf[24];
             snprintf(subBuf, sizeof(subBuf), "QTY x%d  +%d HUN", myPet.foodQty[fid], getFoodHungerGain(fid));
-            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, getFoodName(fid), subBuf, true, 2, fid);
+            drawPillMenuCard(18, iy, 196, MENU_ITEM_H, getFoodName(fid), subBuf, true, 2, fid);
         }
         canvas.clearClipRect();
         drawMenuScrollBar(validCount);
     }
 
-    canvas.fillRoundRect(60, 232, 120, 36, 10, tft.color565(140, 45, 55));
+    canvas.fillRoundRect(60, 228, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_WHITE);
-    canvas.setCursor(92, 242);
+    canvas.setCursor(92, 238);
     canvas.print("BACK");
 }
 
@@ -386,7 +375,7 @@ inline void renderPlayItemSelectPage()
     int totalItems = bagCount + 1;
     menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(totalItems));
 
-    canvas.setClipRect(14, MENU_LIST_TOP, 212, MENU_LIST_H + 3);
+    canvas.setClipRect(16, MENU_LIST_TOP, 204, MENU_LIST_H + 3);
     for (int i = 0; i < totalItems; i++)
     {
         int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
@@ -396,19 +385,19 @@ inline void renderPlayItemSelectPage()
         if (i < bagCount)
         {
             int id = bagIds[i];
-            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, getItemName(id), nullptr, true, 1, id);
+            drawPillMenuCard(18, iy, 196, MENU_ITEM_H, getItemName(id), nullptr, true, 1, id);
         }
         else
         {
-            drawPillMenuCard(18, iy, 204, MENU_ITEM_H, (myPet.type == 2) ? "WORKOUT" : "PLAY");
+            drawPillMenuCard(18, iy, 196, MENU_ITEM_H, (myPet.type == 2) ? "WORKOUT" : "PLAY");
         }
     }
     canvas.clearClipRect();
     drawMenuScrollBar(totalItems);
 
-    canvas.fillRoundRect(60, 232, 120, 36, 10, tft.color565(140, 45, 55));
+    canvas.fillRoundRect(60, 228, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);
     canvas.setTextColor(TFT_WHITE);
-    canvas.setCursor(92, 242);
+    canvas.setCursor(92, 238);
     canvas.print("BACK");
 }
