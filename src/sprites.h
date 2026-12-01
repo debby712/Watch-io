@@ -59,6 +59,9 @@ const uint8_t LIFTER_PIXEL_16[16][16] = {
     {0, 0, 0, 1, 4, 4, 1, 0, 0, 1, 4, 4, 1, 0, 0, 0},
     {0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0}};
 
+// ==========================================
+// 食物 8x8 像素圖示
+// ==========================================
 const uint8_t CAN_PIXEL_8[8][8] = {
     {0, 1, 1, 1, 1, 1, 1, 0},
     {1, 3, 3, 3, 3, 3, 3, 1},
@@ -67,6 +70,26 @@ const uint8_t CAN_PIXEL_8[8][8] = {
     {1, 2, 2, 2, 2, 2, 2, 1},
     {1, 2, 2, 2, 2, 2, 2, 1},
     {1, 3, 3, 3, 3, 3, 3, 1},
+    {0, 1, 1, 1, 1, 1, 1, 0}};
+
+const uint8_t SALMON_PIXEL_8[8][8] = {
+    {0, 0, 0, 0, 0, 1, 1, 0},
+    {0, 0, 1, 1, 1, 2, 2, 1},
+    {0, 1, 2, 3, 2, 2, 3, 1},
+    {1, 2, 2, 3, 2, 3, 2, 1},
+    {1, 2, 2, 3, 2, 2, 3, 1},
+    {0, 1, 2, 2, 2, 2, 2, 1},
+    {0, 0, 1, 1, 1, 2, 2, 1},
+    {0, 0, 0, 0, 0, 1, 1, 0}};
+
+const uint8_t MILK_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 1, 1, 0, 0},
+    {0, 1, 2, 3, 3, 2, 1, 0},
+    {0, 1, 2, 2, 2, 2, 1, 0},
+    {0, 1, 2, 3, 3, 2, 1, 0},
+    {0, 1, 2, 3, 3, 2, 1, 0},
+    {0, 1, 2, 2, 2, 2, 1, 0},
+    {0, 1, 2, 2, 2, 2, 1, 0},
     {0, 1, 1, 1, 1, 1, 1, 0}};
 
 const uint8_t PROTEIN_PIXEL_8[8][8] = {
@@ -89,6 +112,29 @@ const uint8_t STEAK_PIXEL_8[8][8] = {
     {0, 0, 1, 1, 1, 1, 0, 0},
     {0, 0, 0, 0, 0, 0, 0, 0}};
 
+const uint8_t CHICKEN_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 1, 0, 0, 0},
+    {0, 1, 2, 2, 2, 1, 0, 0},
+    {1, 2, 2, 3, 2, 2, 1, 0},
+    {1, 2, 2, 2, 2, 2, 3, 1},
+    {0, 1, 2, 2, 3, 3, 1, 0},
+    {0, 0, 1, 1, 3, 3, 0, 0},
+    {0, 0, 0, 0, 1, 1, 0, 0},
+    {0, 0, 0, 0, 0, 0, 0, 0}};
+
+const uint8_t BANANA_PIXEL_8[8][8] = {
+    {0, 0, 0, 0, 1, 3, 0, 0},
+    {0, 0, 0, 1, 2, 2, 1, 0},
+    {0, 0, 1, 2, 2, 3, 1, 0},
+    {0, 1, 2, 2, 3, 1, 0, 0},
+    {0, 1, 2, 3, 1, 0, 0, 0},
+    {1, 2, 3, 1, 0, 0, 0, 0},
+    {1, 3, 1, 0, 0, 0, 0, 0},
+    {0, 1, 0, 0, 0, 0, 0, 0}};
+
+// ==========================================
+// 道具 / 健身器材 8x8 像素圖示
+// ==========================================
 const uint8_t BELL_PIXEL_8[8][8] = {
     {0, 0, 0, 1, 1, 0, 0, 0},
     {0, 0, 1, 2, 2, 1, 0, 0},
@@ -109,6 +155,26 @@ const uint8_t BALL_PIXEL_8[8][8] = {
     {0, 1, 2, 2, 2, 3, 1, 0},
     {0, 0, 1, 1, 1, 1, 0, 0}};
 
+const uint8_t TEASER_PIXEL_8[8][8] = {
+    {0, 0, 0, 0, 0, 3, 2, 0},
+    {0, 0, 0, 0, 3, 2, 3, 1},
+    {0, 0, 0, 0, 1, 3, 1, 0},
+    {0, 0, 0, 1, 2, 1, 0, 0},
+    {0, 0, 1, 2, 1, 0, 0, 0},
+    {0, 1, 2, 1, 0, 0, 0, 0},
+    {1, 2, 1, 0, 0, 0, 0, 0},
+    {1, 1, 0, 0, 0, 0, 0, 0}};
+
+const uint8_t WHEEL_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 1, 1, 0, 0},
+    {0, 1, 2, 1, 1, 2, 1, 0},
+    {1, 2, 1, 3, 3, 1, 2, 1},
+    {1, 1, 3, 2, 2, 3, 1, 1},
+    {1, 1, 3, 2, 2, 3, 1, 1},
+    {1, 2, 1, 3, 3, 1, 2, 1},
+    {0, 1, 2, 1, 1, 2, 1, 0},
+    {0, 0, 1, 1, 1, 1, 0, 0}};
+
 const uint8_t DUMBELL_PIXEL_8[8][8] = {
     {0, 0, 0, 0, 0, 0, 0, 0},
     {1, 1, 0, 0, 0, 0, 1, 1},
@@ -117,6 +183,26 @@ const uint8_t DUMBELL_PIXEL_8[8][8] = {
     {1, 2, 1, 3, 3, 1, 2, 1},
     {1, 2, 1, 0, 0, 1, 2, 1},
     {1, 1, 0, 0, 0, 0, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0}};
+
+const uint8_t KETTLE_PIXEL_8[8][8] = {
+    {0, 0, 1, 1, 1, 1, 0, 0},
+    {0, 1, 2, 0, 0, 2, 1, 0},
+    {0, 1, 1, 0, 0, 1, 1, 0},
+    {0, 1, 2, 2, 2, 2, 1, 0},
+    {1, 2, 2, 3, 2, 2, 2, 1},
+    {1, 2, 2, 2, 2, 2, 2, 1},
+    {1, 2, 2, 2, 2, 3, 2, 1},
+    {0, 1, 1, 1, 1, 1, 1, 0}};
+
+const uint8_t BARBELL_PIXEL_8[8][8] = {
+    {0, 0, 0, 0, 0, 0, 0, 0},
+    {0, 1, 1, 0, 0, 1, 1, 0},
+    {1, 2, 2, 1, 1, 2, 2, 1},
+    {1, 2, 3, 2, 2, 3, 2, 1},
+    {1, 2, 2, 3, 3, 2, 2, 1},
+    {1, 2, 2, 1, 1, 2, 2, 1},
+    {0, 1, 1, 0, 0, 1, 1, 0},
     {0, 0, 0, 0, 0, 0, 0, 0}};
 
 const uint8_t TREADMILL_PIXEL_8[8][8] = {
@@ -172,6 +258,7 @@ inline void drawPixelPet16(int cx, int cy, const uint8_t sprite[16][16], int sca
         }
     }
 }
+
 inline void drawPixelSprite8(int cx, int cy, const uint8_t sprite[8][8], int scale,
                              uint16_t mainCol, uint16_t accentCol)
 {
@@ -197,44 +284,70 @@ inline void drawPixelSprite8(int cx, int cy, const uint8_t sprite[8][8], int sca
     }
 }
 
-// 依道具 ID 繪製 8x8 圖樣（供 Card 卡片與互動動畫共用）
+// 依道具 ID 繪製 8x8 圖樣（1..4 動物專屬，5..8 Lifter 專屬）
 inline void drawItemIcon8(int cx, int cy, int itemId, int scale = 3)
 {
-    if (itemId == 1)
+    switch (itemId)
     {
+    case 1:
         drawPixelSprite8(cx, cy, BELL_PIXEL_8, scale, TFT_GOLD, TFT_YELLOW);
-    }
-    else if (itemId == 2)
-    {
+        break;
+    case 2:
         drawPixelSprite8(cx, cy, BALL_PIXEL_8, scale, TFT_CYAN, TFT_WHITE);
-    }
-    else if (itemId == 3)
-    {
+        break;
+    case 3:
+        drawPixelSprite8(cx, cy, TEASER_PIXEL_8, scale, canvas.color565(185, 115, 65), TFT_PINK);
+        break;
+    case 4:
+        drawPixelSprite8(cx, cy, WHEEL_PIXEL_8, scale, TFT_SKYBLUE, TFT_YELLOW);
+        break;
+    case 5:
         drawPixelSprite8(cx, cy, DUMBELL_PIXEL_8, scale, TFT_SILVER, TFT_RED);
-    }
-    else if (itemId == 4)
-    {
+        break;
+    case 6:
+        drawPixelSprite8(cx, cy, KETTLE_PIXEL_8, scale, TFT_DARKGREY, TFT_GOLD);
+        break;
+    case 7:
+        drawPixelSprite8(cx, cy, BARBELL_PIXEL_8, scale, TFT_LIGHTGREY, TFT_RED);
+        break;
+    case 8:
         drawPixelSprite8(cx, cy, TREADMILL_PIXEL_8, scale, TFT_LIGHTGREY, TFT_CYAN);
+        break;
+    default:
+        break;
     }
 }
 
-// 依食物 ID 繪製 8x8 圖樣（供 Card 卡片與進食動畫共用）
+// 依食物 ID 繪製 8x8 圖樣（0..3 動物專屬，4..7 Lifter 專屬）
 inline void drawFoodIcon8(int cx, int cy, int foodId, int scale = 3)
 {
-    if (foodId == 0)
+    switch (foodId)
     {
+    case 0:
         drawPixelSprite8(cx, cy, CAN_PIXEL_8, scale, canvas.color565(225, 165, 95), TFT_WHITE);
-    }
-    else if (foodId == 1)
-    {
+        break;
+    case 1:
         drawPixelSprite8(cx, cy, CAN_PIXEL_8, scale, canvas.color565(235, 110, 140), TFT_YELLOW);
-    }
-    else if (foodId == 2)
-    {
+        break;
+    case 2:
+        drawPixelSprite8(cx, cy, SALMON_PIXEL_8, scale, canvas.color565(245, 125, 95), TFT_WHITE);
+        break;
+    case 3:
+        drawPixelSprite8(cx, cy, MILK_PIXEL_8, scale, TFT_WHITE, canvas.color565(105, 185, 245));
+        break;
+    case 4:
         drawPixelSprite8(cx, cy, PROTEIN_PIXEL_8, scale, canvas.color565(90, 175, 225), TFT_WHITE);
-    }
-    else
-    {
+        break;
+    case 5:
         drawPixelSprite8(cx, cy, STEAK_PIXEL_8, scale, canvas.color565(215, 75, 65), TFT_PINK);
+        break;
+    case 6:
+        drawPixelSprite8(cx, cy, CHICKEN_PIXEL_8, scale, canvas.color565(235, 195, 130), canvas.color565(150, 90, 45));
+        break;
+    case 7:
+        drawPixelSprite8(cx, cy, BANANA_PIXEL_8, scale, TFT_YELLOW, canvas.color565(140, 90, 35));
+        break;
+    default:
+        break;
     }
 }

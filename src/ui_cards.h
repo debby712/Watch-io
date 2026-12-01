@@ -7,7 +7,7 @@
 #include "bg_menu.h"
 
 static const int MAX_BAG_ITEMS = 4;
-static const int FOOD_COUNT = 4;
+static const int FOOD_COUNT = 8;
 
 struct PetData
 {
@@ -19,7 +19,7 @@ struct PetData
     int happiness = 80;
     int coins = 2000;
     int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
-    int foodQty[FOOD_COUNT] = {0, 0, 0, 0};
+    int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
 };
 
 extern LGFX tft;
@@ -50,6 +50,44 @@ extern int getItemCost(int itemId);
 extern bool hasItemInBag(int itemId);
 extern const char *getFoodName(int foodId);
 extern int getFoodCost(int foodId);
+
+// 依角色回傳專屬 4 種道具 ID
+inline void getRoleItemIds(int petType, int outIds[4])
+{
+    if (petType == 2)
+    {
+        outIds[0] = 5; // DUMBELL
+        outIds[1] = 6; // KETTLE
+        outIds[2] = 7; // BARBELL
+        outIds[3] = 8; // TREADMILL
+    }
+    else
+    {
+        outIds[0] = 1; // BELL
+        outIds[1] = 2; // BALL
+        outIds[2] = 3; // TEASER
+        outIds[3] = 4; // WHEEL
+    }
+}
+
+// 依角色回傳專屬 4 種食物 ID
+inline void getRoleFoodIds(int petType, int outIds[4])
+{
+    if (petType == 2)
+    {
+        outIds[0] = 4; // PROTEIN
+        outIds[1] = 5; // STEAK
+        outIds[2] = 6; // CHICKEN
+        outIds[3] = 7; // BANANA
+    }
+    else
+    {
+        outIds[0] = 0; // CAN
+        outIds[1] = 1; // TREATS
+        outIds[2] = 2; // SALMON
+        outIds[3] = 3; // MILK
+    }
+}
 
 // Menu List 的 ItemCard（白底圓邊＋藍色 Shadow＋黑字，支援 greetingLineIdx 載入下降置中動畫）
 inline void drawPillMenuCard(int x, int y, int w, int h,
@@ -90,11 +128,11 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
         int iconY = y + (h - iconPx) / 2;
         if (iconKind == 1)
         {
-            drawItemIcon8(iconX, iconY, iconId, iconScale);
+            drawItemIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconId, iconScale);
         }
         else if (iconKind == 2)
         {
-            drawFoodIcon8(iconX, iconY, iconId, iconScale);
+            drawFoodIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconId, iconScale);
         }
 
         int textX = iconX + iconPx + 10;
@@ -127,24 +165,32 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
 struct ShopCardEntry
 {
     int kind; // 1: 永久道具, 2: 食物
-    int id;   // itemId 或 foodId
+    int id;   // itemId (1..8) 或 foodId (0..7)
     const char *name;
     int price;
     bool owned;
 };
 
-inline void buildShopEntries(ShopCardEntry entries[4])
-{
-    bool isHuman = (myPet.type == 2);
-    int item1 = isHuman ? 3 : 1;
-    int item2 = isHuman ? 4 : 2;
-    int food1 = isHuman ? 2 : 0;
-    int food2 = isHuman ? 3 : 1;
+static const int SHOP_CARD_COUNT = 8;
 
-    entries[0] = {1, item1, getItemName(item1), getItemCost(item1), hasItemInBag(item1)};
-    entries[1] = {1, item2, getItemName(item2), getItemCost(item2), hasItemInBag(item2)};
-    entries[2] = {2, food1, getFoodName(food1), getFoodCost(food1), false};
-    entries[3] = {2, food2, getFoodName(food2), getFoodCost(food2), false};
+inline void buildShopEntries(ShopCardEntry entries[SHOP_CARD_COUNT])
+{
+    int itemIds[4];
+    int foodIds[4];
+    getRoleItemIds(myPet.type, itemIds);
+    getRoleFoodIds(myPet.type, foodIds);
+
+    for (int i = 0; i < 4; i++)
+    {
+        int id = itemIds[i];
+        entries[i] = {1, id, getItemName(id), getItemCost(id), hasItemInBag(id)};
+    }
+
+    for (int i = 0; i < 4; i++)
+    {
+        int fid = foodIds[i];
+        entries[4 + i] = {2, fid, getFoodName(fid), getFoodCost(fid), false};
+    }
 }
 
 // 商店 FullWidth Card 尺寸（白底圓邊＋藍色 Shadow＋黑字，外圍左右 16px Padding）
@@ -157,7 +203,7 @@ static const int SHOP_LIST_TOP = 46;
 static const int SHOP_LIST_BOTTOM = 218;
 static const int SHOP_LIST_H = SHOP_LIST_BOTTOM - SHOP_LIST_TOP; // 172px
 
-inline int getShopMaxScrollY(int totalItems = 4)
+inline int getShopMaxScrollY(int totalItems = SHOP_CARD_COUNT)
 {
     if (totalItems <= 0)
         return 0;
@@ -194,11 +240,11 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     int iconY = cy + (SHOP_CARD_H - iconPx) / 2;
     if (entry.kind == 1)
     {
-        drawItemIcon8(iconX, iconY, entry.id, iconScale);
+        drawItemIcon8(iconX + iconPx / 2, iconY + iconPx / 2, entry.id, iconScale);
     }
     else
     {
-        drawFoodIcon8(iconX, iconY, entry.id, iconScale);
+        drawFoodIcon8(iconX + iconPx / 2, iconY + iconPx / 2, entry.id, iconScale);
     }
 
     // 品名（黑字）
@@ -207,7 +253,7 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     canvas.setCursor(x + 40, cy + 9);
     canvas.print(entry.name);
 
-    // 副標或狀態（黑字／已購提示）
+    // 副標或狀態（黑字／已購提示／食物庫存）
     canvas.setTextSize(1);
     if (playBoughtAnim)
     {
@@ -215,17 +261,23 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
         canvas.setCursor(x + 40, cy + 31);
         canvas.print((frame % 2 == 0) ? "BOUGHT!" : "ADDED!");
     }
-    else if (entry.owned)
+    else if (entry.kind == 1 && entry.owned)
     {
         canvas.setTextColor(tft.color565(34, 76, 146));
         canvas.setCursor(x + 40, cy + 31);
         canvas.print("OWNED");
     }
+    else if (entry.kind == 2)
+    {
+        canvas.setTextColor(tft.color565(34, 76, 146));
+        canvas.setCursor(x + 40, cy + 31);
+        canvas.printf("FOOD  x%d", myPet.foodQty[entry.id]);
+    }
     else
     {
         canvas.setTextColor(TFT_BLACK);
         canvas.setCursor(x + 40, cy + 31);
-        canvas.print(entry.kind == 1 ? "ITEM" : "FOOD");
+        canvas.print("ITEM");
     }
 
     // 右側價格（黑字）
@@ -242,7 +294,7 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     (void)slotIdx;
 }
 
-inline void drawShopScrollBar(int totalItems = 4)
+inline void drawShopScrollBar(int totalItems = SHOP_CARD_COUNT)
 {
     int maxScroll = getShopMaxScrollY(totalItems);
     if (maxScroll <= 0)
@@ -274,7 +326,7 @@ inline void renderItemSelectPage()
     canvas.setCursor(48 + (144 - coinW) / 2, 18);
     canvas.print(coinBuf);
 
-    ShopCardEntry entries[4];
+    ShopCardEntry entries[SHOP_CARD_COUNT];
     buildShopEntries(entries);
 
     unsigned long now = millis();
@@ -284,11 +336,10 @@ inline void renderItemSelectPage()
         lastBoughtSlotIdx = -1;
     }
 
-    const int totalItems = 4;
-    menuScrollY = constrain(menuScrollY, 0, getShopMaxScrollY(totalItems));
+    menuScrollY = constrain(menuScrollY, 0, getShopMaxScrollY(SHOP_CARD_COUNT));
 
     canvas.setClipRect(16, SHOP_LIST_TOP, 204, SHOP_LIST_H + 3);
-    for (int i = 0; i < totalItems; i++)
+    for (int i = 0; i < SHOP_CARD_COUNT; i++)
     {
         int cy = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
         if (cy + SHOP_CARD_H + 3 < SHOP_LIST_TOP || cy > SHOP_LIST_BOTTOM + 3)
@@ -299,7 +350,7 @@ inline void renderItemSelectPage()
     }
     canvas.clearClipRect();
 
-    drawShopScrollBar(totalItems);
+    drawShopScrollBar(SHOP_CARD_COUNT);
 
     canvas.fillRoundRect(60, 228, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);
@@ -312,11 +363,12 @@ inline void renderFeedSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-    bool isHuman = (myPet.type == 2);
-    int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
-    int validFoods[2];
+    int foodIds[4];
+    getRoleFoodIds(myPet.type, foodIds);
+
+    int validFoods[4];
     int validCount = 0;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 4; i++)
     {
         if (myPet.foodQty[foodIds[i]] > 0)
         {

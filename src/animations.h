@@ -1,5 +1,7 @@
 #pragma once
 #include <Arduino.h>
+#include <LovyanGFX.hpp>
+#include <math.h>
 #include "sprites.h"
 #include "evolution.h"
 
@@ -7,10 +9,27 @@ extern int selectedFoodType;
 extern int activePlayItem;
 extern PetData myPet;
 
+// 8x8 像素愛心（供摸摸 PET 與進食/玩耍互動使用）
+inline void drawPixelHeart8(int cx, int cy, int scale, uint16_t fillCol, uint16_t hiCol)
+{
+    static const uint8_t HEART_8[8][8] = {
+        {0, 1, 1, 0, 0, 1, 1, 0},
+        {1, 2, 3, 1, 1, 2, 2, 1},
+        {1, 2, 2, 2, 2, 2, 2, 1},
+        {1, 2, 2, 2, 2, 2, 2, 1},
+        {0, 1, 2, 2, 2, 2, 1, 0},
+        {0, 0, 1, 2, 2, 1, 0, 0},
+        {0, 0, 0, 1, 1, 0, 0, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0}};
+
+    drawPixelSprite8(cx, cy, HEART_8, scale, fillCol, hiCol);
+}
+
+// 餵食動畫（支援全部 8 種食物 foodId 0..7）
 inline void drawEatingFoodAnimation(int cx, int cy, int frame)
 {
     int step = frame % 4;
-    int foodX = cx + 40 - (step * 5);
+    int foodX = cx + 46 - (step * 5);
     int foodY = cy + 6 + ((step % 2 == 0) ? -4 : 4);
 
     if (step < 3)
@@ -19,37 +38,70 @@ inline void drawEatingFoodAnimation(int cx, int cy, int frame)
     }
     else
     {
-        canvas.fillRect(cx + 28, cy - 10, 6, 6, TFT_YELLOW);
-        canvas.fillRect(cx + 38, cy + 4, 6, 6, TFT_ORANGE);
+        uint16_t crumbCol = (selectedFoodType == 7)   ? TFT_YELLOW
+                            : (selectedFoodType == 3) ? TFT_WHITE
+                            : (selectedFoodType == 4) ? TFT_CYAN
+                                                      : TFT_ORANGE;
+        canvas.fillRect(cx + 34, cy - 12, 6, 6, crumbCol);
+        canvas.fillRect(cx + 44, cy + 4, 6, 6, TFT_PINK);
     }
 }
 
+// 道具 / 健身器材互動動畫（1..4 動物專屬，5..8 Lifter 專屬）
 inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame)
 {
-    if (itemId == 1)
+    if (itemId == 1) // BELL
     {
         int swingX = (frame % 2 == 0) ? -6 : 6;
         int swingY = (frame % 2 == 0) ? -2 : 2;
-        drawItemIcon8(cx + 42 + swingX, cy - 10 + swingY, 1, 3);
-        canvas.fillRect(cx + 52, cy - 24 - (frame * 2), 5, 5, TFT_YELLOW);
+        drawItemIcon8(cx + 48 + swingX, cy - 14 + swingY, 1, 3);
+        canvas.fillRect(cx + 58, cy - 28 - (frame * 2), 5, 5, TFT_YELLOW);
     }
-    else if (itemId == 2)
+    else if (itemId == 2) // BALL
     {
-        int ballX = cx + 42 - (frame % 3) * 4;
+        int ballX = cx + 48 - (frame % 3) * 4;
         int ballY = cy + 16 - ((frame % 2 == 0) ? 14 : 0);
         drawItemIcon8(ballX, ballY, 2, 3);
     }
-    else if (itemId == 3)
+    else if (itemId == 3) // TEASER
     {
-        int liftY = (frame % 2 == 0) ? -22 : -4;
-        drawItemIcon8(cx, cy + liftY, 3, 3);
+        int waveX = (frame % 2 == 0) ? -8 : 8;
+        int waveY = -20 - ((frame % 2) * 6);
+        drawItemIcon8(cx + 44 + waveX, cy + waveY, 3, 3);
+        drawPixelHeart8(cx - 46, cy - 34 - (frame * 3), 2, TFT_PINK, TFT_WHITE);
     }
-    else if (itemId == 4)
+    else if (itemId == 4) // WHEEL
     {
         int beltY = cy + 36;
-        canvas.fillRoundRect(cx - 42, beltY, 84, 8, 3, canvas.color565(90, 100, 120));
-        int offset = (frame * 12) % 60;
-        canvas.fillRect(cx - 34 + offset, beltY + 3, 10, 2, TFT_CYAN);
+        canvas.fillRoundRect(cx - 46, beltY, 92, 8, 3, canvas.color565(90, 100, 120));
+        int offset = (frame * 14) % 66;
+        canvas.fillRect(cx - 38 + offset, beltY + 3, 10, 2, TFT_CYAN);
+        drawItemIcon8(cx + 50, cy - 8 + ((frame % 2 == 0) ? -4 : 4), 4, 3);
+    }
+    else if (itemId == 5) // DUMBELL
+    {
+        int liftY = (frame % 2 == 0) ? -26 : -6;
+        drawItemIcon8(cx, cy + liftY, 5, 3);
+    }
+    else if (itemId == 6) // KETTLE
+    {
+        int swingX = (frame % 2 == 0) ? -16 : 16;
+        int swingY = (frame % 2 == 0) ? -16 : 4;
+        drawItemIcon8(cx + swingX, cy + swingY, 6, 3);
+    }
+    else if (itemId == 7) // BARBELL
+    {
+        int pressY = (frame % 2 == 0) ? -32 : -12;
+        drawItemIcon8(cx, cy + pressY, 7, 3);
+        canvas.fillRect(cx - 52, cy + pressY, 5, 5, TFT_RED);
+        canvas.fillRect(cx + 47, cy + pressY, 5, 5, TFT_RED);
+    }
+    else if (itemId == 8) // TREADMILL
+    {
+        int beltY = cy + 36;
+        canvas.fillRoundRect(cx - 46, beltY, 92, 8, 3, canvas.color565(90, 100, 120));
+        int offset = (frame * 14) % 66;
+        canvas.fillRect(cx - 38 + offset, beltY + 3, 10, 2, TFT_CYAN);
     }
 }
 
@@ -173,7 +225,7 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
         {
             bounce = (frame % 2 == 0) ? -6 : 2;
         }
-        else if (activePlayItem == 4)
+        else if (activePlayItem == 4 || activePlayItem == 8)
         {
             bounce = (frame % 2 == 0) ? -5 : 1;
         }
@@ -216,7 +268,9 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
 
     if (state == "PET")
     {
-        canvas.fillRect(cx - 36, cy - 36 - (frame * 3), 8, 8, TFT_RED);
-        canvas.fillRect(cx + 28, cy - 32 - (frame * 3), 8, 8, TFT_RED);
+        int heartSpreadX = (int)lroundf(44.0f * extraScale);
+        drawPixelHeart8(cx - heartSpreadX, cy - 42 - (frame * 3), 2, TFT_RED, TFT_PINK);
+        drawPixelHeart8(cx + heartSpreadX, cy - 38 - (frame * 3), 2, TFT_PINK, TFT_WHITE);
+        drawPixelHeart8(cx, cy - 60 - (frame * 2), 2, TFT_RED, TFT_YELLOW);
     }
 }

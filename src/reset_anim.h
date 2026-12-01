@@ -58,8 +58,8 @@ static const unsigned long GREETING_HOLD_MS = 2000;
 
 // Page 1: lines 0, 1, 2
 static const unsigned long P1_LINE0_START = 0;
-static const unsigned long P1_LINE1_START = 1000;
-static const unsigned long P1_LINE2_START = 2000;
+static const unsigned long P1_LINE1_START = 2000;
+static const unsigned long P1_LINE2_START = 2650;
 static const unsigned long P1_HOLD_START = P1_LINE2_START + GREETING_MOVE_MS; // 2650ms
 static const unsigned long P1_EXIT_START = P1_HOLD_START + GREETING_HOLD_MS;  // 4650ms
 static const unsigned long P1_EXIT_END = P1_EXIT_START + GREETING_MOVE_MS;    // 5300ms

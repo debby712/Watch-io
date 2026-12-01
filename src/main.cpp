@@ -388,7 +388,7 @@ void syncTimeByWiFi()
 }
 
 // ==========================================
-// 5. bgWatch240x280 指針錶盤與 STATE_MAIN Pixel Art 合成
+// 5. 錶面與主畫面渲染 (HydroConquest 指針風格)
 // ==========================================
 static const uint16_t LV_BUF_PIXELS = 240 * 40;
 static lv_color_t lv_buf_1[LV_BUF_PIXELS];
@@ -425,9 +425,6 @@ void pumpLVGLTicks()
   }
 }
 
-// ==========================================
-// 5. 錶面與主畫面渲染 (HydroConquest 指針風格)
-// ==========================================
 static void ptRot(int cx, int cy, float rad, float along, float perp, int &outX, int &outY)
 {
   float sinA = sinf(rad);
@@ -574,7 +571,8 @@ void renderPetOnSquareLineScreen()
   }
 
   canvas.pushImage(0, 0, 240, 280, bgPtr);
-  drawPetCharacter(120, 174, myPet.type, currentAction, animFrame, 1.35f);
+
+  drawPetCharacter(120, 182, myPet.type, currentAction, animFrame, 1.25f);
   if (giftNow)
   {
     drawWakeGiftOverlay(156, 118, animFrame);
@@ -619,7 +617,7 @@ void initSquareLineUI()
 }
 
 // ==========================================
-// 6. 永久道具、可重複食物、存檔與休眠
+// 6. 永久道具 (1..8)、食物 (0..7)、存檔與休眠
 // ==========================================
 const char *getItemName(int itemId)
 {
@@ -630,8 +628,16 @@ const char *getItemName(int itemId)
   case 2:
     return "BALL";
   case 3:
-    return "DUMBELL";
+    return "TEASER";
   case 4:
+    return "WHEEL";
+  case 5:
+    return "DUMBELL";
+  case 6:
+    return "KETTLE";
+  case 7:
+    return "BARBELL";
+  case 8:
     return "TREADMILL";
   default:
     return "NONE";
@@ -647,9 +653,17 @@ int getItemCost(int itemId)
   case 2:
     return 500;
   case 3:
-    return 600;
+    return 650;
   case 4:
-    return 1200;
+    return 1000;
+  case 5:
+    return 600;
+  case 6:
+    return 800;
+  case 7:
+    return 1100;
+  case 8:
+    return 1400;
   default:
     return 0;
   }
@@ -700,9 +714,17 @@ const char *getFoodName(int foodId)
   case 1:
     return "TREATS";
   case 2:
-    return "PROTEIN";
+    return "SALMON";
   case 3:
+    return "MILK";
+  case 4:
+    return "PROTEIN";
+  case 5:
     return "STEAK";
+  case 6:
+    return "CHICKEN";
+  case 7:
+    return "BANANA";
   default:
     return "FOOD";
   }
@@ -717,9 +739,17 @@ int getFoodCost(int foodId)
   case 1:
     return 200;
   case 2:
-    return 180;
+    return 280;
   case 3:
+    return 160;
+  case 4:
+    return 180;
+  case 5:
     return 320;
+  case 6:
+    return 220;
+  case 7:
+    return 100;
   default:
     return 100;
   }
@@ -732,11 +762,19 @@ int getFoodHungerGain(int foodId)
   case 0:
     return 20;
   case 1:
-    return 25;
+    return 15;
   case 2:
-    return 18;
+    return 30;
   case 3:
+    return 18;
+  case 4:
+    return 18;
+  case 5:
     return 35;
+  case 6:
+    return 28;
+  case 7:
+    return 12;
   default:
     return 15;
   }
@@ -749,11 +787,19 @@ int getFoodHappyGain(int foodId)
   case 0:
     return 5;
   case 1:
-    return 12;
-  case 2:
-    return 8;
-  case 3:
     return 15;
+  case 2:
+    return 12;
+  case 3:
+    return 10;
+  case 4:
+    return 8;
+  case 5:
+    return 15;
+  case 6:
+    return 8;
+  case 7:
+    return 10;
   default:
     return 0;
   }
@@ -811,7 +857,8 @@ void loadPet()
     memset(myPet.foodQty, 0, sizeof(myPet.foodQty));
     if (prefs.isKey("foods"))
     {
-      prefs.getBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
+      size_t storedLen = prefs.getBytesLength("foods");
+      prefs.getBytes("foods", myPet.foodQty, min(sizeof(myPet.foodQty), storedLen));
     }
 
     markMainScreenDirty();
@@ -903,7 +950,6 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
 
   if (currentState == STATE_LV_UI)
   {
-    // 錶面左下或右下皆可回到 MAIN
     if (hitLeft || hitRight)
     {
       markMainScreenDirty();
@@ -1268,7 +1314,8 @@ void renderUI()
     canvas.setTextColor(TFT_BLACK);
     canvas.setCursor(42, 104);
     canvas.print("BLE disabled in Wi-Fi mode");
-    drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame);
+
+    drawPetCharacter(120, 165, myPet.type, "IDLE", animFrame, 0.8f);
 
     canvas.fillRoundRect(60, 220, 120, 42, 10, TFT_MAROON);
     canvas.setTextSize(2);
@@ -1370,11 +1417,11 @@ void handleScrollableItemClick(int hitIdx)
   }
   else if (currentState == STATE_FEED_SELECT)
   {
-    bool isHuman = (myPet.type == 2);
-    int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
-    int validFoods[2];
+    int foodIds[4];
+    getRoleFoodIds(myPet.type, foodIds);
+    int validFoods[4];
     int validCount = 0;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 4; i++)
     {
       if (myPet.foodQty[foodIds[i]] > 0)
       {
@@ -1616,7 +1663,7 @@ void handleTouch()
           int maxS = 0;
           if (currentState == STATE_ITEM_SELECT)
           {
-            maxS = getShopMaxScrollY(4);
+            maxS = getShopMaxScrollY(SHOP_CARD_COUNT);
           }
           else if (currentState == STATE_ACTIONS)
           {
@@ -1624,10 +1671,10 @@ void handleTouch()
           }
           else if (currentState == STATE_FEED_SELECT)
           {
-            bool isHuman = (myPet.type == 2);
-            int foodIds[2] = {isHuman ? 2 : 0, isHuman ? 3 : 1};
+            int foodIds[4];
+            getRoleFoodIds(myPet.type, foodIds);
             int cnt = 0;
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 4; i++)
             {
               if (myPet.foodQty[foodIds[i]] > 0)
                 cnt++;
@@ -1664,7 +1711,10 @@ void handleTouch()
             petDistance = 0;
             myPet.happiness = min(100, myPet.happiness + 5);
             currentAction = "PET";
-            actionEndTime = millis() + 1200;
+            actionEndTime = millis() + 1800;
+            lastAnimTime = millis();
+            animFrame = 0;
+            markMainScreenDirty();
             savePet();
           }
         }
@@ -1679,10 +1729,10 @@ void handleTouch()
     {
       if (currentState == STATE_ITEM_SELECT)
       {
-        ShopCardEntry entries[4];
+        ShopCardEntry entries[SHOP_CARD_COUNT];
         buildShopEntries(entries);
 
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < SHOP_CARD_COUNT; i++)
         {
           int y0 = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
           if ((int)lastTouchX >= SHOP_CARD_X && (int)lastTouchX <= SHOP_CARD_X + SHOP_CARD_W &&
