@@ -5,22 +5,7 @@
 #include <stdio.h>
 #include "sprites.h"
 #include "bg_menu.h"
-
-static const int MAX_BAG_ITEMS = 4;
-static const int FOOD_COUNT = 8;
-
-struct PetData
-{
-    bool initialized = false;
-    int type = 0;  // 0: CAT, 1: DOG, 2: LIFTER
-    int stage = 0; // 0..4 五個進化/體態階段
-    char name[12] = "MOCHI";
-    int hunger = 80;
-    int happiness = 80;
-    int coins = 2000;
-    int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
-    int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
-};
+#include "evolution.h"
 
 extern LGFX tft;
 extern LGFX_Sprite canvas;

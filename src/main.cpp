@@ -183,9 +183,9 @@ void drawMenuScrollBar(int itemCount)
 }
 
 #include "sprites.h"
+#include "evolution.h"
 #include "ui_cards.h"
 #include "reset_anim.h"
-#include "evolution.h"
 #include "animations.h"
 #include "earn_game.h"
 #include "wake_gift.h"
@@ -208,6 +208,7 @@ unsigned long wakeIgnoreTouchUntil = 0;
 
 unsigned long lastHungerDecayTime = 0;
 unsigned long lastHappyDecayTime = 0;
+unsigned long lastFatigueUpdateTime = 0;
 unsigned long lastStageCheckTime = 0;
 unsigned long elapsedStageMs = 0;
 unsigned long lastAnimTime = 0;
@@ -231,6 +232,7 @@ static int lastRenderedAnimFrame = -1;
 static String lastRenderedAction = "";
 static int lastRenderedHunger = -1;
 static int lastRenderedHappy = -1;
+static int lastRenderedFatigue = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
 static bool lastRenderedWakeGift = false;
@@ -265,6 +267,7 @@ int getFoodCost(int foodId);
 int getFoodHungerGain(int foodId);
 int getFoodHappyGain(int foodId);
 void startPlayOrWorkout(int itemId);
+void startNapAction();
 void savePet();
 void loadPet();
 void enterSleepMode();
@@ -561,6 +564,7 @@ void renderPetOnSquareLineScreen()
       (currentAction != lastRenderedAction) ||
       (myPet.hunger != lastRenderedHunger) ||
       (myPet.happiness != lastRenderedHappy) ||
+      (myPet.fatigue != lastRenderedFatigue) ||
       (myPet.coins != lastRenderedCoins) ||
       (myPet.stage != lastRenderedStage) ||
       (giftNow != lastRenderedWakeGift);
@@ -572,7 +576,16 @@ void renderPetOnSquareLineScreen()
 
   canvas.pushImage(0, 0, 240, 280, bgPtr);
 
-  drawPetCharacter(120, 182, myPet.type, currentAction, animFrame, 1.25f);
+  drawPetCharacter(120, 172, myPet.type, currentAction, animFrame, 1.65f);
+  if (currentAction == "NAP")
+  {
+    canvas.fillRoundRect(154, 72, 48, 22, 6, tft.color565(18, 28, 48));
+    canvas.drawRoundRect(154, 72, 48, 22, 6, TFT_CYAN);
+    canvas.setTextSize(2);
+    canvas.setTextColor(TFT_CYAN);
+    canvas.setCursor(161, 76);
+    canvas.print((animFrame % 2 == 0) ? "Zzz" : "zZZ");
+  }
   if (giftNow)
   {
     drawWakeGiftOverlay(156, 118, animFrame);
@@ -586,6 +599,7 @@ void renderPetOnSquareLineScreen()
   lastRenderedAction = currentAction;
   lastRenderedHunger = myPet.hunger;
   lastRenderedHappy = myPet.happiness;
+  lastRenderedFatigue = myPet.fatigue;
   lastRenderedCoins = myPet.coins;
   lastRenderedStage = myPet.stage;
   lastRenderedWakeGift = giftNow;
@@ -617,7 +631,7 @@ void initSquareLineUI()
 }
 
 // ==========================================
-// 6. 永久道具 (1..8)、食物 (0..7)、存檔與休眠
+// 6. 永久道具 (1..8)、食物 (0..7)、午睡、存檔與休眠
 // ==========================================
 const char *getItemName(int itemId)
 {
@@ -810,9 +824,26 @@ void startPlayOrWorkout(int itemId)
   activePlayItem = itemId;
   myPet.happiness = min(100, myPet.happiness + (itemId > 0 ? 20 : 15));
   myPet.hunger = max(0, myPet.hunger - (itemId > 0 ? 8 : 5));
+  myPet.fatigue = min(100, myPet.fatigue + (itemId > 0 ? 14 : 10));
   currentAction = "PLAY";
   actionEndTime = millis() + 2600;
   lastAnimTime = millis();
+  animFrame = 0;
+  savePet();
+  markMainScreenDirty();
+  currentState = STATE_MAIN;
+}
+
+void startNapAction()
+{
+  activePlayItem = 0;
+  myPet.fatigue = max(0, myPet.fatigue - 35);
+  myPet.happiness = min(100, myPet.happiness + 6);
+  myPet.hunger = max(0, myPet.hunger - 4);
+  currentAction = "NAP";
+  actionEndTime = millis() + 3200;
+  lastAnimTime = millis();
+  lastFatigueUpdateTime = millis();
   animFrame = 0;
   savePet();
   markMainScreenDirty();
@@ -824,10 +855,12 @@ void savePet()
   prefs.begin("tamagotchi", false);
   prefs.putBool("init", true);
   prefs.putInt("type", myPet.type);
+  prefs.putInt("variant", myPet.variant);
   prefs.putInt("stage", myPet.stage);
   prefs.putString("name", myPet.name);
   prefs.putInt("hunger", myPet.hunger);
   prefs.putInt("happy", myPet.happiness);
+  prefs.putInt("fatigue", myPet.fatigue);
   prefs.putInt("coins", myPet.coins);
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
@@ -841,11 +874,13 @@ void loadPet()
   if (myPet.initialized)
   {
     myPet.type = prefs.getInt("type", 0);
+    myPet.variant = prefs.getInt("variant", 0);
     myPet.stage = constrain(prefs.getInt("stage", 0), 0, MAX_STAGE);
     String n = prefs.getString("name", "MOCHI");
     strncpy(myPet.name, n.c_str(), sizeof(myPet.name));
     myPet.hunger = prefs.getInt("hunger", 80);
     myPet.happiness = prefs.getInt("happy", 80);
+    myPet.fatigue = constrain(prefs.getInt("fatigue", 0), 0, 100);
     myPet.coins = prefs.getInt("coins", 2000);
 
     memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
@@ -891,6 +926,7 @@ void wakeUpFromSleep()
   isSleeping = false;
   lastActivityTime = millis();
   lastStageCheckTime = millis();
+  lastFatigueUpdateTime = millis();
   wakeIgnoreTouchUntil = millis() + 350;
   tft.setBrightness(200);
   lastLvTickTime = millis();
@@ -1007,40 +1043,152 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
   return false;
 }
 
-static void drawPixelOnigiri(int x, int y, bool lit)
+// 11x11 像素圖示矩陣：
+// '.' = 透明, 'W' = 像素白邊, 'K' = 深色像素描邊, 'A' = 主色, 'B' = 亮色高光, 'C' = 暗色陰影
+static void drawPixelGrid11x11(int topLeftX, int topLeftY, int px, const char *rows[11],
+                               uint16_t colA, uint16_t colB, uint16_t colC)
 {
-  uint16_t rice = lit ? TFT_WHITE : tft.color565(65, 85, 95);
-  uint16_t nori = lit ? tft.color565(225, 115, 35) : tft.color565(45, 55, 65);
-  uint16_t shadow = lit ? tft.color565(180, 215, 225) : tft.color565(35, 45, 55);
-
-  canvas.fillTriangle(x + 10, y + 1, x + 1, y + 19, x + 19, y + 19, rice);
-  canvas.fillRect(x + 2, y + 17, 16, 3, shadow);
-  canvas.fillRect(x + 7, y + 11, 6, 9, nori);
-}
-
-static void drawHappyRainbowBar(int x, int y, int w, int h, int happyPct)
-{
-  const int segments = 20;
-  int activeSegs = constrain((happyPct * segments + 99) / 100, 0, segments);
-  int gap = 2;
-  int segW = max(2, (w - gap * (segments - 1)) / segments);
-
-  for (int i = 0; i < segments; i++)
+  uint16_t colDark = tft.color565(22, 18, 24);
+  for (int r = 0; r < 11; r++)
   {
-    int sx = x + i * (segW + gap);
-    if (i < activeSegs)
+    const char *row = rows[r];
+    for (int c = 0; c < 11; c++)
     {
-      float t = (float)i / (float)(segments - 1);
-      uint8_t r = (uint8_t)(constrain((t < 0.4f ? 20.0f : (t - 0.4f) / 0.6f * 235.0f + 20.0f), 0.0f, 255.0f));
-      uint8_t g = (uint8_t)(constrain((t < 0.5f ? 80.0f + (t / 0.5f) * 165.0f : 245.0f - ((t - 0.5f) / 0.5f) * 185.0f), 0.0f, 255.0f));
-      uint8_t b = (uint8_t)(constrain((t < 0.35f ? 235.0f - (t / 0.35f) * 160.0f : (t > 0.65f ? 75.0f + ((t - 0.65f) / 0.35f) * 145.0f : 65.0f)), 0.0f, 255.0f));
-      canvas.fillRect(sx, y, segW, h, tft.color565(r, g, b));
-    }
-    else
-    {
-      canvas.fillRect(sx, y, segW, h, tft.color565(35, 48, 62));
+      char ch = row[c];
+      if (ch == '.')
+        continue;
+
+      uint16_t paint = TFT_WHITE;
+      if (ch == 'K')
+        paint = colDark;
+      else if (ch == 'A')
+        paint = colA;
+      else if (ch == 'B')
+        paint = colB;
+      else if (ch == 'C')
+        paint = colC;
+
+      canvas.fillRect(topLeftX + c * px, topLeftY + r * px, px, px, paint);
     }
   }
+}
+
+// 1. 像素漢堡 Logo（帶白邊）
+static void drawPixelBurgerLogo(int cx, int cy)
+{
+  const int px = 2;
+  static const char *burgerGrid[11] = {
+      "..WWWWWWW..",
+      ".WKKKKKKKW.",
+      "WKKBBBBBBKW",
+      "WKBBAAABBKW",
+      "WKKAAAAAAKW",
+      "WKKKKKKKKKW",
+      "WKAAAAAAAAC",
+      "WKKCCCCCCKW",
+      "WKBCBCBCBCW",
+      ".WKKKKKKKW.",
+      "..WWWWWWW.."};
+  drawPixelGrid11x11(cx - 11, cy - 11, px, burgerGrid,
+                     tft.color565(240, 158, 52),
+                     tft.color565(255, 226, 130),
+                     tft.color565(126, 56, 28));
+}
+
+// 2. 像素閃電 Logo（帶白邊）
+static void drawPixelBoltLogo(int cx, int cy)
+{
+  const int px = 2;
+  static const char *boltGrid[11] = {
+      ".....WWWW..",
+      "....WKKKW..",
+      "...WKKBBKW.",
+      "..WKKBBBBKW",
+      ".WKKBBBBKKW",
+      "WKKKKKKKBBW",
+      ".WWWWWWKKKW",
+      ".....WKKAAW",
+      "....WKKAAAW",
+      "...WKKAAKW.",
+      "...WWWWWW.."};
+  drawPixelGrid11x11(cx - 11, cy - 11, px, boltGrid,
+                     tft.color565(118, 204, 54),
+                     tft.color565(198, 244, 126),
+                     tft.color565(64, 134, 24));
+}
+
+// 3. 像素笑臉 Logo（帶白邊）
+static void drawPixelSmileLogo(int cx, int cy)
+{
+  const int px = 2;
+  static const char *smileGrid[11] = {
+      "..WWWWWWW..",
+      ".WKKKKKKKW.",
+      "WKBBBBAAAKW",
+      "WKBKAAAAKAW",
+      "WKBKAAAAKAW",
+      "WKAAAAAAAAW",
+      "WKWKAAAAKWK",
+      "WKWKKAAKKWK",
+      "WKAAAAAAAAW",
+      ".WKKKKKKKW.",
+      "..WWWWWWW.."};
+  drawPixelGrid11x11(cx - 11, cy - 11, px, smileGrid,
+                     tft.color565(246, 198, 42),
+                     tft.color565(255, 238, 148),
+                     tft.color565(178, 128, 18));
+}
+
+// 像素化圓角 Bar（左側白邊像素 Logo + 右側圓角白框/黑底/彩色 bar，無文字 Label 與數值）
+static void drawPixelStatBarRow(int y, int pct, int kind,
+                                uint16_t fillCol, uint16_t hiCol, uint16_t loCol)
+{
+  int clamped = constrain(pct, 0, 100);
+  const int logoCx = 29;
+  const int logoCy = y + 15;
+  const int barX = 48;
+  const int barY = y + 3;
+  const int barW = 176;
+  const int barH = 24;
+  const int outerR = 8;
+  const int innerR = 5;
+
+  // 外框圓角（淺灰描邊 + 白框 + 深色槽位）
+  canvas.fillRoundRect(barX, barY, barW, barH, outerR, tft.color565(196, 202, 210));
+  canvas.fillRoundRect(barX + 1, barY + 1, barW - 2, barH - 2, outerR - 1, TFT_WHITE);
+  canvas.fillRoundRect(barX + 4, barY + 4, barW - 8, barH - 8, innerR, tft.color565(16, 20, 26));
+
+  int innerW = barW - 10;
+  int fillW = (innerW * clamped) / 100;
+  if (fillW > 0)
+  {
+    int fx = barX + 5;
+    int fy = barY + 5;
+    int fh = barH - 10;
+    int fRadius = min(innerR - 1, max(2, fillW / 2));
+
+    canvas.setClipRect(fx, fy, fillW, fh);
+    canvas.fillRoundRect(fx, fy, innerW, fh, fRadius, fillCol);
+    if (fillW > 3)
+    {
+      canvas.fillRect(fx, fy, fillW, 3, hiCol);
+      canvas.fillRect(fx, fy + fh - 3, fillW, 3, loCol);
+    }
+    // 像素分段刻線
+    for (int gx = fx + 12; gx < fx + fillW - 2; gx += 12)
+    {
+      canvas.drawFastVLine(gx, fy, fh, tft.color565(28, 34, 42));
+    }
+    canvas.clearClipRect();
+  }
+
+  // 三個 Logo 置於 bar 左側並帶像素白邊
+  if (kind == 1)
+    drawPixelBurgerLogo(logoCx, logoCy);
+  else if (kind == 2)
+    drawPixelBoltLogo(logoCx, logoCy);
+  else
+    drawPixelSmileLogo(logoCx, logoCy);
 }
 
 void renderStatsPage()
@@ -1052,37 +1200,31 @@ void renderStatsPage()
   uint16_t frameCyan = tft.color565(45, 210, 225);
   uint16_t innerDark = tft.color565(10, 24, 38);
 
-  canvas.fillRoundRect(padX, 14, 96, 20, 6, innerDark);
-  canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(padX + 4, 16);
-  canvas.print("HUNGER");
+  // 1. HUNGER：像素漢堡白邊 Logo + 圓角暖橘紅 Bar
+  drawPixelStatBarRow(22, myPet.hunger, 1,
+                      tft.color565(224, 72, 42),
+                      tft.color565(252, 152, 114),
+                      tft.color565(140, 32, 16));
 
-  canvas.fillRoundRect(padX, 36, innerW, 40, 10, frameCyan);
-  canvas.fillRoundRect(padX + 4, 40, innerW - 8, 32, 8, innerDark);
+  // 2. FATIGUE / 精神度：像素閃電白邊 Logo + 圓角清爽翠綠 Bar（愈疲憊 bar 愈短）
+  int energyPct = 100 - constrain(myPet.fatigue, 0, 100);
+  drawPixelStatBarRow(74, energyPct, 2,
+                      tft.color565(118, 198, 52),
+                      tft.color565(188, 240, 132),
+                      tft.color565(62, 126, 22));
 
-  int litRice = constrain((myPet.hunger * 6 + 99) / 100, 0, 6);
-  for (int i = 0; i < 6; i++)
-  {
-    drawPixelOnigiri(padX + 8 + i * 32, 46, i < litRice);
-  }
+  // 3. HAPPY：像素笑臉白邊 Logo + 圓角明亮金黃 Bar
+  drawPixelStatBarRow(126, myPet.happiness, 3,
+                      tft.color565(242, 196, 44),
+                      tft.color565(255, 236, 138),
+                      tft.color565(168, 122, 14));
 
-  canvas.fillRoundRect(padX, 84, 86, 20, 6, innerDark);
-  canvas.setTextSize(2);
-  canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(padX + 4, 86);
-  canvas.print("HAPPY");
-
-  canvas.fillRoundRect(padX, 106, innerW, 40, 10, frameCyan);
-  canvas.fillRoundRect(padX + 4, 110, innerW - 8, 32, 8, innerDark);
-  drawHappyRainbowBar(padX + 10, 115, innerW - 20, 22, myPet.happiness);
-
-  canvas.fillRoundRect(padX, 156, innerW, 46, 12, frameCyan);
-  canvas.fillRoundRect(padX + 4, 160, innerW - 8, 38, 10, innerDark);
-
+  // 4. COINS
+  canvas.fillRoundRect(padX, 174, innerW, 44, 10, frameCyan);
+  canvas.fillRoundRect(padX + 4, 178, innerW - 8, 36, 8, innerDark);
   canvas.setTextSize(3);
   canvas.setTextColor(frameCyan);
-  canvas.setCursor(padX + 12, 168);
+  canvas.setCursor(padX + 12, 185);
   canvas.printf("$%d", myPet.coins);
 
   drawBottomNavButtons(true, "< MAIN", true, "ACT >");
@@ -1092,10 +1234,11 @@ void renderActionsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  const int itemCount = 7;
+  const int itemCount = 8;
   const char *labels[itemCount] = {
       "FEED",
       (myPet.type == 2) ? "WORKOUT" : "PLAY",
+      "NAP",
       "ITEM",
       "EARN",
       "VISIT",
@@ -1388,25 +1531,29 @@ void handleScrollableItemClick(int hitIdx)
       }
       break;
     case 2:
+      resetMenuScroll();
+      startNapAction();
+      break;
+    case 3:
       lastBoughtSlotIdx = -1;
       resetMenuScroll();
       currentState = STATE_ITEM_SELECT;
       break;
-    case 3:
+    case 4:
       resetMenuScroll();
       startEarnMiniGame(millis());
       currentState = STATE_EARN;
       break;
-    case 4:
+    case 5:
       resetMenuScroll();
       currentState = STATE_VISIT;
       friendFound = false;
       break;
-    case 5:
+    case 6:
       resetMenuScroll();
       currentState = STATE_PET_INFO;
       break;
-    case 6:
+    case 7:
       confirmResetPet = false;
       resetMenuScroll();
       currentState = STATE_SETTINGS;
@@ -1564,8 +1711,16 @@ void handleTouch()
           if ((int)ty >= by && (int)ty <= by + 46)
           {
             unsigned long tNow = millis();
+            randomSeed(micros() ^ millis());
             myPet.type = i;
             myPet.stage = 0;
+            myPet.fatigue = 0;
+            if (i == 0)
+              myPet.variant = random(0, CAT_VARIANT_COUNT);
+            else if (i == 1)
+              myPet.variant = random(0, DOG_VARIANT_COUNT);
+            else
+              myPet.variant = random(0, LIFTER_VARIANT_COUNT);
             elapsedStageMs = 0;
             memset(myPet.name, 0, sizeof(myPet.name));
             strcpy(myPet.name, "MOCHI ");
@@ -1667,7 +1822,7 @@ void handleTouch()
           }
           else if (currentState == STATE_ACTIONS)
           {
-            maxS = getMaxMenuScrollY(7);
+            maxS = getMaxMenuScrollY(8);
           }
           else if (currentState == STATE_FEED_SELECT)
           {
@@ -1710,6 +1865,7 @@ void handleTouch()
           {
             petDistance = 0;
             myPet.happiness = min(100, myPet.happiness + 5);
+            myPet.fatigue = max(0, myPet.fatigue - 2);
             currentAction = "PET";
             actionEndTime = millis() + 1800;
             lastAnimTime = millis();
@@ -1802,6 +1958,7 @@ void setup()
   lastStageCheckTime = t0;
   lastHungerDecayTime = t0;
   lastHappyDecayTime = t0;
+  lastFatigueUpdateTime = t0;
 
   syncTimeByWiFi();
   lastActivityTime = millis();
@@ -1817,9 +1974,12 @@ void loop()
   if (currentState == STATE_RESET_GREETING &&
       (!isResetGreetingAnimActive() || (now - resetGreetingStartMs >= effectiveResetDuration)))
   {
+    // resetGreetingAnimActive = false;
+    // markMainScreenDirty();
+    // currentState = STATE_MAIN;
     resetGreetingAnimActive = false;
-    markMainScreenDirty();
-    currentState = STATE_MAIN;
+    nameCharIdx = 0;
+    currentState = STATE_RENAME;
   }
 
   bool inGreeting = (currentState == STATE_RESET_GREETING);
@@ -1844,6 +2004,7 @@ void loop()
   {
     unsigned long hInterval = getHungerDecayIntervalMs(myPet.type, myPet.stage);
     unsigned long cInterval = getHappyDecayIntervalMs(myPet.type, myPet.stage);
+    unsigned long fInterval = (currentAction == "NAP") ? 2000UL : 15000UL;
 
     if (now - lastHungerDecayTime >= hInterval)
     {
@@ -1855,6 +2016,19 @@ void loop()
     {
       lastHappyDecayTime = now;
       myPet.happiness = max(0, myPet.happiness - 1);
+      savePet();
+    }
+    if (now - lastFatigueUpdateTime >= fInterval)
+    {
+      lastFatigueUpdateTime = now;
+      if (currentAction == "NAP")
+      {
+        myPet.fatigue = max(0, myPet.fatigue - 5);
+      }
+      else
+      {
+        myPet.fatigue = min(100, myPet.fatigue + 1);
+      }
       savePet();
     }
   }

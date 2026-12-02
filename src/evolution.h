@@ -1,9 +1,25 @@
 #pragma once
 #include <Arduino.h>
-#include "ui_cards.h"
 
+static const int MAX_BAG_ITEMS = 4;
+static const int FOOD_COUNT = 8;
 static const int MAX_STAGE = 4;                                       // 0..4 共 5 個型態
 static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一次
+
+struct PetData
+{
+    int variant = 0; // 隨機款式
+    bool initialized = false;
+    int type = 0;  // 0: CAT, 1: DOG, 2: LIFTER
+    int stage = 0; // 0..4 五個進化/體態階段
+    char name[12] = "MOCHI";
+    int hunger = 80;
+    int happiness = 80;
+    int fatigue = 0; // 0..100 疲倦度（Play/Workout 增加，午睡/夜間恢復，07:00 重置）
+    int coins = 2000;
+    int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
+    int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
+};
 
 enum FaceExpression
 {
@@ -125,6 +141,7 @@ inline StageVisualStyle getStageVisualStyle(int type, int stage)
 
     return st;
 }
+
 inline bool isHungerLow2Grid(int hunger)
 {
     int litRice = constrain((hunger * 6 + 99) / 100, 0, 6);
@@ -151,7 +168,7 @@ inline FaceExpression resolveFaceExpression(const String &state, int hunger, int
     {
         return EXPR_HUNGRY;
     }
-    if (happiness <= 25 || stage == MAX_STAGE)
+    if (state == "SLEEP" || happiness <= 25 || stage == MAX_STAGE)
     {
         return EXPR_TIRED;
     }
