@@ -3,9 +3,14 @@
 #include <LovyanGFX.hpp>
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 #include "sprites.h"
 #include "bg_menu.h"
 #include "evolution.h"
+
+#ifndef TEST_ITEM_ID
+#define TEST_ITEM_ID 10
+#endif
 
 extern LGFX tft;
 extern LGFX_Sprite canvas;
@@ -32,6 +37,9 @@ extern void drawMenuScrollBar(int itemCount);
 // 由 reset_anim.h 提供的逐行下降置中繪圖函式
 extern void drawResetGreetingLineInCard(int lineIdx, int x, int y, int w, int h,
                                         uint16_t textColor, uint8_t textSize);
+
+// 由 shake_protein.h 提供
+extern bool consumeAndUseTestItem();
 
 extern int getFoodHungerGain(int foodId);
 extern const char *getItemName(int itemId);
@@ -123,6 +131,10 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
         {
             drawSteroidIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconScale);
         }
+        else if (iconKind == 4)
+        {
+            drawRedSteroidIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconScale);
+        }
 
         int textX = iconX + iconPx + 10;
         canvas.setTextColor(textBlack);
@@ -154,7 +166,7 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
 struct ShopCardEntry
 {
     int kind; // 1: 永久道具, 2: 食物
-    int id;   // itemId (1..8) 或 foodId (0..7)
+    int id;   // itemId (1..9) 或 foodId (0..7)
     const char *name;
     int price;
     bool owned;
@@ -289,47 +301,91 @@ inline void drawShopFullWidthCard(int slotIdx, int x, int y, const ShopCardEntry
     (void)slotIdx;
 }
 
-// 購買成功後以 bgMenu240x280 為背景的全屏畫面（上方顯示 Bought，下方顯示 Item Pixel Art）
+// 讓 8x8 Pixel Art 在正方形 Card 內漸變淡入顯示
+inline void drawFadingPixelIcon8(int kind, int id, int cx, int cy, int scale,
+                                 uint16_t cardBgCol, float fadeT)
+{
+    fadeT = constrain(fadeT, 0.0f, 1.0f);
+    if (fadeT <= 0.01f)
+        return;
+
+    const int pxSize = 8 * scale; // 48x48 (scale = 6)
+    const int drawX = cx - pxSize / 2;
+    const int drawY = cy - pxSize / 2 + (int)lroundf((1.0f - fadeT) * 6.0f);
+
+    if (kind == 1)
+        drawItemIcon8(drawX + pxSize / 2, drawY + pxSize / 2, id, scale);
+    else if (kind == 2)
+        drawFoodIcon8(drawX + pxSize / 2, drawY + pxSize / 2, id, scale);
+
+    if (fadeT < 0.99f)
+    {
+        int step = (fadeT < 0.35f) ? 2 : 4;
+        int keepMod = (fadeT < 0.35f) ? 1 : ((fadeT < 0.70f) ? 2 : 3);
+        for (int py = drawY; py < drawY + pxSize; py += step)
+        {
+            for (int px = drawX; px < drawX + pxSize; px += step)
+            {
+                int hashVal = ((px * 7 + py * 13) & 3);
+                if (hashVal >= keepMod)
+                {
+                    canvas.fillRect(px, py, step, step, cardBgCol);
+                }
+            }
+        }
+    }
+}
+
+// 購買成功後以 bgMenu240x280 為背景：上方 "Bought" 卡片 + 下方正方形 Card（跟 ItemCard 一樣有 Shadow）包住渐變 Pixel Art
 inline void drawBoughtDialog(int boughtKind, int boughtId, int frame)
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-    const int cardX = 24;
-    const int cardY = 44;
-    const int cardW = 192;
-    const int cardH = 54;
-    const int radius = 14;
-    const int shadowDy = 4;
-
     uint16_t shadowCol = tft.color565(34, 76, 146);
     uint16_t fillCol = tft.color565(248, 250, 252);
     uint16_t borderCol = tft.color565(135, 178, 220);
+    const int shadowDy = 3;
 
-    canvas.fillRoundRect(cardX, cardY + shadowDy, cardW, cardH, radius, shadowCol);
-    canvas.fillRoundRect(cardX, cardY, cardW, cardH, radius, fillCol);
-    canvas.drawRoundRect(cardX, cardY, cardW, cardH, radius, borderCol);
+    const int titleCardX = 24;
+    const int titleCardY = 34;
+    const int titleCardW = 192;
+    const int titleCardH = 48;
+    const int titleRadius = 14;
+
+    canvas.fillRoundRect(titleCardX, titleCardY + shadowDy, titleCardW, titleCardH, titleRadius, shadowCol);
+    canvas.fillRoundRect(titleCardX, titleCardY, titleCardW, titleCardH, titleRadius, fillCol);
+    canvas.drawRoundRect(titleCardX, titleCardY, titleCardW, titleCardH, titleRadius, borderCol);
 
     const char *title = "Bought";
     int titleW = (int)strlen(title) * 18;
     canvas.setTextWrap(false);
     canvas.setTextSize(3);
     canvas.setTextColor(TFT_BLACK);
-    canvas.setCursor(cardX + (cardW - titleW) / 2, cardY + (cardH - 24) / 2);
+    canvas.setCursor(titleCardX + (titleCardW - titleW) / 2, titleCardY + (titleCardH - 24) / 2);
     canvas.print(title);
 
-    int bobY = (frame % 2 == 0) ? -4 : 0;
-    const int iconScale = 6; // 8x8 * 6 = 48x48 Pixel Art
-    int iconCx = 120;
-    int iconCy = 166 + bobY;
+    const int sqSize = 112;
+    const int sqX = (240 - sqSize) / 2;
+    const int sqY = 104;
+    const int sqRadius = 14;
 
-    if (boughtKind == 1)
-    {
-        drawItemIcon8(iconCx, iconCy, boughtId, iconScale);
-    }
-    else if (boughtKind == 2)
-    {
-        drawFoodIcon8(iconCx, iconCy, boughtId, iconScale);
-    }
+    canvas.fillRoundRect(sqX, sqY + shadowDy, sqSize, sqSize, sqRadius, shadowCol);
+    canvas.fillRoundRect(sqX, sqY, sqSize, sqSize, sqRadius, fillCol);
+    canvas.drawRoundRect(sqX, sqY, sqSize, sqSize, sqRadius, borderCol);
+
+    unsigned long elapsed = millis() - lastBoughtAnimMs;
+    float fadeT = (float)elapsed / 500.0f;
+    if (fadeT > 1.0f)
+        fadeT = 1.0f;
+
+    int bobY = (fadeT >= 1.0f && (frame % 2 == 0)) ? -2 : 0;
+    const int iconScale = 6;
+    int iconCx = sqX + sqSize / 2;
+    int iconCy = sqY + sqSize / 2 + bobY;
+
+    canvas.setClipRect(sqX + 4, sqY + 4, sqSize - 8, sqSize - 8);
+    drawFadingPixelIcon8(boughtKind, boughtId, iconCx, iconCy, iconScale, fillCol, fadeT);
+    canvas.clearClipRect();
 
     canvas.setTextSize(1);
 }
@@ -405,12 +461,13 @@ inline void renderItemSelectPage()
     canvas.print("BACK");
 }
 
-// FEED 頁面：顯示現有食物 + 已擁有的 STEROID（若 myPet.steroidQty > 0）
+// FEED 頁面：顯示現有食物 + 已擁有的 STEROID + 已擁有的紅色 TEST
 inline void renderFeedSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
     bool hasSteroid = (myPet.steroidQty > 0);
+    bool hasTest = (myPet.testQty > 0);
 
     int foodIds[4];
     getRoleFoodIds(myPet.type, foodIds);
@@ -425,7 +482,7 @@ inline void renderFeedSelectPage()
         }
     }
 
-    int totalListCount = (hasSteroid ? 1 : 0) + validCount;
+    int totalListCount = (hasSteroid ? 1 : 0) + (hasTest ? 1 : 0) + validCount;
 
     if (totalListCount == 0)
     {
@@ -445,13 +502,25 @@ inline void renderFeedSelectPage()
         if (hasSteroid)
         {
             int iy = MENU_LIST_TOP + rowIdx * MENU_ITEM_STEP - menuScrollY;
+            rowIdx++;
             if (iy + MENU_ITEM_H + 3 >= MENU_LIST_TOP && iy <= MENU_LIST_BOTTOM + 3)
             {
                 char subBuf[24];
                 snprintf(subBuf, sizeof(subBuf), "QTY x%d  USE BOOST", myPet.steroidQty);
                 drawPillMenuCard(18, iy, 196, MENU_ITEM_H, "STEROID", subBuf, true, 3, STEROID_ITEM_ID);
             }
+        }
+
+        if (hasTest)
+        {
+            int iy = MENU_LIST_TOP + rowIdx * MENU_ITEM_STEP - menuScrollY;
             rowIdx++;
+            if (iy + MENU_ITEM_H + 3 >= MENU_LIST_TOP && iy <= MENU_LIST_BOTTOM + 3)
+            {
+                char subBuf[24];
+                snprintf(subBuf, sizeof(subBuf), "QTY x%d  +30 HUN +25 HAP", myPet.testQty);
+                drawPillMenuCard(18, iy, 196, MENU_ITEM_H, "TEST", subBuf, true, 4, TEST_ITEM_ID);
+            }
         }
 
         for (int i = 0; i < validCount; i++)

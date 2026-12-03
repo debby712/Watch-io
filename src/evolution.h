@@ -21,6 +21,7 @@ struct PetData
     int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
     int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
     int steroidQty = 0; // 一次性使用道具 Steroid 數量
+    int testQty = 0;
 };
 
 enum FaceExpression

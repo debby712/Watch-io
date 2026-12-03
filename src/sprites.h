@@ -597,6 +597,48 @@ const uint8_t LIFTER_LIFT_16_V1[16][16] = {
 // 0=透明, 1=深色輪廓, 2=藥液主色, 3=筒身/高光
 // ==========================================
 // ==========================================
+// 一次性道具 TEST 藥瓶圖示（與 STEROID 相同結構，改為紅色系）
+// ==========================================
+inline void drawRedSteroidIcon8(int cx, int cy, int scale = 3)
+{
+    int px = max(1, (scale * 3) / 4);
+    int w = 12 * px;
+    int h = 16 * px;
+    int x0 = cx - w / 2;
+    int y0 = cy - h / 2;
+
+    uint16_t outlineCol = canvas.color565(18, 20, 24);
+    uint16_t capLight = canvas.color565(245, 225, 228);
+    uint16_t capMid = canvas.color565(210, 155, 162);
+    uint16_t capShadow = canvas.color565(165, 95, 105);
+    uint16_t redLiquid = canvas.color565(224, 46, 58);
+    uint16_t labelBg = canvas.color565(250, 244, 245);
+    uint16_t labelLine = canvas.color565(196, 118, 128);
+
+    // 瓶蓋（y: 0..4）
+    canvas.fillRoundRect(x0 + 2 * px, y0 + 0 * px, 8 * px, 5 * px, 2 * px, outlineCol);
+    canvas.fillRoundRect(x0 + 3 * px, y0 + 1 * px, 6 * px, 3 * px, px, capLight);
+    canvas.fillRect(x0 + 5 * px, y0 + 2 * px, 2 * px, px, capShadow);
+
+    // 瓶身外框與玻璃底色（y: 5..15）
+    canvas.fillRoundRect(x0 + 1 * px, y0 + 5 * px, 10 * px, 11 * px, 2 * px, outlineCol);
+    canvas.fillRoundRect(x0 + 2 * px, y0 + 6 * px, 8 * px, 9 * px, px, capMid);
+    canvas.fillRect(x0 + 3 * px, y0 + 6 * px, 5 * px, 3 * px, capLight);
+
+    // 紅色藥液層（上方液面 + 底部液面）
+    canvas.fillRect(x0 + 2 * px, y0 + 8 * px, 8 * px, 2 * px, redLiquid);
+    canvas.fillRect(x0 + 3 * px, y0 + 13 * px, 6 * px, 2 * px, redLiquid);
+
+    // 白色藥瓶標籤與條紋
+    canvas.fillRect(x0 + 2 * px, y0 + 10 * px, 8 * px, 3 * px, labelBg);
+    canvas.fillRect(x0 + 3 * px, y0 + 10 * px, 2 * px, px, labelLine);
+    canvas.fillRect(x0 + 6 * px, y0 + 10 * px, px, px, labelLine);
+    canvas.fillRect(x0 + 8 * px, y0 + 10 * px, px, px, labelLine);
+    canvas.fillRect(x0 + 3 * px, y0 + 12 * px, 3 * px, px, labelLine);
+    canvas.fillRect(x0 + 8 * px, y0 + 12 * px, px, px, labelLine);
+}
+
+// ==========================================
 // 一次性道具 STEROID 藥瓶圖示（參考圖一：單一藥瓶、薄荷綠藥液與標籤）
 // ==========================================
 inline void drawSteroidIcon8(int cx, int cy, int scale = 3)
