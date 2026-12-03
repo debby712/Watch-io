@@ -3,22 +3,24 @@
 
 static const int MAX_BAG_ITEMS = 4;
 static const int FOOD_COUNT = 8;
-static const int MAX_STAGE = 4;                                       // 0..4 共 5 個型態
-static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一次
+static const int MAX_STAGE = 4;                                       // 0..4 共 5 個 Stage
+static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一個 Stage
+static const int STEROID_ITEM_ID = 99;
 
 struct PetData
 {
     int variant = 0; // 隨機款式
     bool initialized = false;
     int type = 0;  // 0: CAT, 1: DOG, 2: LIFTER
-    int stage = 0; // 0..4 五個進化/體態階段
+    int stage = 0; // 0..4 五個 Stage 階段
     char name[12] = "MOCHI";
     int hunger = 80;
     int happiness = 80;
-    int fatigue = 0; // 0..100 疲倦度（Play/Workout 增加，午睡/夜間恢復，07:00 重置）
+    int fatigue = 0; // 0..100 疲倦度
     int coins = 2000;
     int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
     int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int steroidQty = 0; // 一次性使用道具 Steroid 數量
 };
 
 enum FaceExpression
@@ -100,45 +102,16 @@ inline unsigned long getHappyDecayIntervalMs(int type, int stage)
     return (type == 2) ? humanHappyMs[s] : petHappyMs[s];
 }
 
+// 暫不做外觀上的進化：各 Stage 維持統一基礎色彩與 scale = 1
 inline StageVisualStyle getStageVisualStyle(int type, int stage)
 {
-    int s = constrain(stage, 0, MAX_STAGE);
-    StageVisualStyle st = {TFT_WHITE, TFT_LIGHTGREY, TFT_WHITE, 4};
-
-    if (type == 1)
-    {
-        // DOG: BB -> 8M -> 2Y -> ADULT -> SENIOR
-        static const uint16_t mainCols[5] = {0xFFDF, 0xF79E, 0xFFFF, 0xE6D6, 0xD69A};
-        static const uint16_t accentCols[5] = {0xFBE0, 0xE5B0, 0xC618, 0xB52A, 0x9492};
-        static const int scales[5] = {3, 4, 4, 4, 4};
-        st.mainCol = mainCols[s];
-        st.accentCol = accentCols[s];
-        st.eyeHiCol = TFT_WHITE;
-        st.scale = scales[s];
-    }
-    else if (type == 2)
-    {
-        // LIFTER: LEAN -> NORMAL -> FIT -> BUFF -> JACKED
-        static const uint16_t mainCols[5] = {0xFBE4, 0xF696, 0xEE30, 0xE5A8, 0xDC44};
-        static const uint16_t accentCols[5] = {0x4A69, 0x39E7, 0xA145, 0xB800, 0xD800};
-        static const int scales[5] = {3, 4, 4, 5, 5};
-        st.mainCol = mainCols[s];
-        st.accentCol = accentCols[s];
-        st.eyeHiCol = TFT_WHITE;
-        st.scale = scales[s];
-    }
-    else
-    {
-        // CAT: BB -> 8M -> 2Y -> ADULT -> SENIOR
-        static const uint16_t mainCols[5] = {0xFD75, 0xE48D, 0x9B27, 0x8A22, 0xB5B6};
-        static const uint16_t accentCols[5] = {0xFBE0, 0xF5B2, 0xE52A, 0xCC66, 0xD69A};
-        static const int scales[5] = {3, 4, 4, 4, 4};
-        st.mainCol = mainCols[s];
-        st.accentCol = accentCols[s];
-        st.eyeHiCol = TFT_YELLOW;
-        st.scale = scales[s];
-    }
-
+    (void)type;
+    (void)stage;
+    StageVisualStyle st;
+    st.mainCol = 0xFFFF;
+    st.accentCol = 0xC618;
+    st.eyeHiCol = 0xFFFF;
+    st.scale = 3;
     return st;
 }
 
@@ -156,7 +129,7 @@ inline bool isHappyLow2Grid(int happy)
 
 inline FaceExpression resolveFaceExpression(const String &state, int hunger, int happiness, int stage)
 {
-    if (state == "EAT" || state == "PET" || state == "PLAY")
+    if (state == "EAT" || state == "PET" || state == "PLAY" || state == "STEROID")
     {
         return EXPR_HAPPY;
     }

@@ -123,7 +123,9 @@ enum ScreenState
   STATE_MAIN,
   STATE_STATS,
   STATE_ACTIONS,
+  STATE_EARN_SELECT,
   STATE_EARN,
+  STATE_MTR_GAME,
   STATE_FEED_SELECT,
   STATE_ITEM_SELECT,
   STATE_PLAY_ITEM_SELECT,
@@ -139,18 +141,18 @@ ScreenState currentState = STATE_SELECT;
 #include "bg_watch.h"
 
 // ==========================================
-// 統一垂直捲動列表參數（左右 16px Padding，MENU 上方加大 Padding）
+// 統一垂直捲動列表參數
 // ==========================================
 const int OUTER_PAD_X = 16;
 const int OUTER_PAD_TOP = 14;
 const int OUTER_PAD_BOTTOM = 266;
 
-const int MENU_LIST_TOP = 26;
+const int MENU_LIST_TOP = 46;
 const int MENU_LIST_BOTTOM = 218;
-const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP; // 192px
+const int MENU_LIST_H = MENU_LIST_BOTTOM - MENU_LIST_TOP;
 const int MENU_ITEM_H = 44;
 const int MENU_ITEM_GAP = 7;
-const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP; // 51px
+const int MENU_ITEM_STEP = MENU_ITEM_H + MENU_ITEM_GAP;
 
 int menuScrollY = 0;
 bool menuDragging = false;
@@ -189,6 +191,8 @@ void drawMenuScrollBar(int itemCount)
 #include "animations.h"
 #include "earn_game.h"
 #include "wake_gift.h"
+#include "buy_anim.h"
+#include "mtr_game.h"
 
 PetData myPet;
 PetData friendPet;
@@ -235,9 +239,9 @@ static int lastRenderedHappy = -1;
 static int lastRenderedFatigue = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
+static int lastRenderedSteroidQty = -1;
 static bool lastRenderedWakeGift = false;
 
-// 第一層（錶面、Main、Stats、Act）底部左右按鈕座標
 static const int NAV_BTN_Y = 232;
 static const int NAV_BTN_H = 36;
 static const int NAV_LEFT_X = 12;
@@ -262,6 +266,7 @@ int getItemCost(int itemId);
 bool hasItemInBag(int itemId);
 bool addItemToBag(int itemId);
 int countBagItems();
+bool useSteroidItem();
 const char *getFoodName(int foodId);
 int getFoodCost(int foodId);
 int getFoodHungerGain(int foodId);
@@ -277,6 +282,7 @@ void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, 
 bool handleBottomNavTouch(uint16_t tx, uint16_t ty);
 void renderStatsPage();
 void renderActionsPage();
+void renderEarnSelectPage();
 void renderPetInfoPage();
 void renderSettingsPage();
 void renderUI();
@@ -391,7 +397,7 @@ void syncTimeByWiFi()
 }
 
 // ==========================================
-// 5. 錶面與主畫面渲染 (HydroConquest 指針風格)
+// 5. 錶面與主畫面渲染
 // ==========================================
 static const uint16_t LV_BUF_PIXELS = 240 * 40;
 static lv_color_t lv_buf_1[LV_BUF_PIXELS];
@@ -567,6 +573,7 @@ void renderPetOnSquareLineScreen()
       (myPet.fatigue != lastRenderedFatigue) ||
       (myPet.coins != lastRenderedCoins) ||
       (myPet.stage != lastRenderedStage) ||
+      (myPet.steroidQty != lastRenderedSteroidQty) ||
       (giftNow != lastRenderedWakeGift);
 
   if (!stateChanged)
@@ -602,6 +609,7 @@ void renderPetOnSquareLineScreen()
   lastRenderedFatigue = myPet.fatigue;
   lastRenderedCoins = myPet.coins;
   lastRenderedStage = myPet.stage;
+  lastRenderedSteroidQty = myPet.steroidQty;
   lastRenderedWakeGift = giftNow;
 }
 
@@ -631,7 +639,7 @@ void initSquareLineUI()
 }
 
 // ==========================================
-// 6. 永久道具 (1..8)、食物 (0..7)、午睡、存檔與休眠
+// 6. 永久道具、一次性 Steroid、食物、午睡、存檔與休眠
 // ==========================================
 const char *getItemName(int itemId)
 {
@@ -653,6 +661,10 @@ const char *getItemName(int itemId)
     return "BARBELL";
   case 8:
     return "TREADMILL";
+  case 9:
+    return "BENCH";
+  case STEROID_ITEM_ID:
+    return "STEROID";
   default:
     return "NONE";
   }
@@ -678,6 +690,8 @@ int getItemCost(int itemId)
     return 1100;
   case 8:
     return 1400;
+  case 9:
+    return 1250;
   default:
     return 0;
   }
@@ -685,6 +699,9 @@ int getItemCost(int itemId)
 
 bool hasItemInBag(int itemId)
 {
+  if (itemId == STEROID_ITEM_ID)
+    return myPet.steroidQty > 0;
+
   for (int i = 0; i < MAX_BAG_ITEMS; i++)
   {
     if (myPet.bagItems[i] == itemId)
@@ -695,6 +712,14 @@ bool hasItemInBag(int itemId)
 
 bool addItemToBag(int itemId)
 {
+  if (itemId == STEROID_ITEM_ID)
+  {
+    if (myPet.steroidQty >= 99)
+      return false;
+    myPet.steroidQty++;
+    return true;
+  }
+
   if (hasItemInBag(itemId))
     return false;
   for (int i = 0; i < MAX_BAG_ITEMS; i++)
@@ -713,10 +738,19 @@ int countBagItems()
   int cnt = 0;
   for (int i = 0; i < MAX_BAG_ITEMS; i++)
   {
-    if (myPet.bagItems[i] > 0)
+    if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID)
       cnt++;
   }
   return cnt;
+}
+
+bool useSteroidItem()
+{
+  if (!consumeAndUseSteroid())
+    return false;
+  resetMenuScroll();
+  currentState = STATE_MAIN;
+  return true;
 }
 
 const char *getFoodName(int foodId)
@@ -862,6 +896,7 @@ void savePet()
   prefs.putInt("happy", myPet.happiness);
   prefs.putInt("fatigue", myPet.fatigue);
   prefs.putInt("coins", myPet.coins);
+  prefs.putInt("steroidQty", myPet.steroidQty);
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
@@ -882,11 +917,21 @@ void loadPet()
     myPet.happiness = prefs.getInt("happy", 80);
     myPet.fatigue = constrain(prefs.getInt("fatigue", 0), 0, 100);
     myPet.coins = prefs.getInt("coins", 2000);
+    myPet.steroidQty = max(0, prefs.getInt("steroidQty", 0));
 
     memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
     if (prefs.isKey("bag"))
     {
       prefs.getBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
+    }
+
+    for (int i = 0; i < MAX_BAG_ITEMS; i++)
+    {
+      if (myPet.bagItems[i] == STEROID_ITEM_ID)
+      {
+        myPet.steroidQty = min(99, myPet.steroidQty + 1);
+        myPet.bagItems[i] = 0;
+      }
     }
 
     memset(myPet.foodQty, 0, sizeof(myPet.foodQty));
@@ -1043,8 +1088,6 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
   return false;
 }
 
-// 11x11 像素圖示矩陣：
-// '.' = 透明, 'W' = 像素白邊, 'K' = 深色像素描邊, 'A' = 主色, 'B' = 亮色高光, 'C' = 暗色陰影
 static void drawPixelGrid11x11(int topLeftX, int topLeftY, int px, const char *rows[11],
                                uint16_t colA, uint16_t colB, uint16_t colC)
 {
@@ -1073,7 +1116,6 @@ static void drawPixelGrid11x11(int topLeftX, int topLeftY, int px, const char *r
   }
 }
 
-// 1. 像素漢堡 Logo（帶白邊）
 static void drawPixelBurgerLogo(int cx, int cy)
 {
   const int px = 2;
@@ -1095,7 +1137,6 @@ static void drawPixelBurgerLogo(int cx, int cy)
                      tft.color565(126, 56, 28));
 }
 
-// 2. 像素閃電 Logo（帶白邊）
 static void drawPixelBoltLogo(int cx, int cy)
 {
   const int px = 2;
@@ -1117,7 +1158,6 @@ static void drawPixelBoltLogo(int cx, int cy)
                      tft.color565(64, 134, 24));
 }
 
-// 3. 像素笑臉 Logo（帶白邊）
 static void drawPixelSmileLogo(int cx, int cy)
 {
   const int px = 2;
@@ -1139,7 +1179,6 @@ static void drawPixelSmileLogo(int cx, int cy)
                      tft.color565(178, 128, 18));
 }
 
-// 像素化圓角 Bar（左側白邊像素 Logo + 右側圓角白框/黑底/彩色 bar，無文字 Label 與數值）
 static void drawPixelStatBarRow(int y, int pct, int kind,
                                 uint16_t fillCol, uint16_t hiCol, uint16_t loCol)
 {
@@ -1153,7 +1192,6 @@ static void drawPixelStatBarRow(int y, int pct, int kind,
   const int outerR = 8;
   const int innerR = 5;
 
-  // 外框圓角（淺灰描邊 + 白框 + 深色槽位）
   canvas.fillRoundRect(barX, barY, barW, barH, outerR, tft.color565(196, 202, 210));
   canvas.fillRoundRect(barX + 1, barY + 1, barW - 2, barH - 2, outerR - 1, TFT_WHITE);
   canvas.fillRoundRect(barX + 4, barY + 4, barW - 8, barH - 8, innerR, tft.color565(16, 20, 26));
@@ -1174,7 +1212,6 @@ static void drawPixelStatBarRow(int y, int pct, int kind,
       canvas.fillRect(fx, fy, fillW, 3, hiCol);
       canvas.fillRect(fx, fy + fh - 3, fillW, 3, loCol);
     }
-    // 像素分段刻線
     for (int gx = fx + 12; gx < fx + fillW - 2; gx += 12)
     {
       canvas.drawFastVLine(gx, fy, fh, tft.color565(28, 34, 42));
@@ -1182,7 +1219,6 @@ static void drawPixelStatBarRow(int y, int pct, int kind,
     canvas.clearClipRect();
   }
 
-  // 三個 Logo 置於 bar 左側並帶像素白邊
   if (kind == 1)
     drawPixelBurgerLogo(logoCx, logoCy);
   else if (kind == 2)
@@ -1196,30 +1232,26 @@ void renderStatsPage()
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
   const int padX = 16;
-  const int innerW = 240 - padX * 2; // 208px
+  const int innerW = 240 - padX * 2;
   uint16_t frameCyan = tft.color565(45, 210, 225);
   uint16_t innerDark = tft.color565(10, 24, 38);
 
-  // 1. HUNGER：像素漢堡白邊 Logo + 圓角暖橘紅 Bar
   drawPixelStatBarRow(22, myPet.hunger, 1,
                       tft.color565(224, 72, 42),
                       tft.color565(252, 152, 114),
                       tft.color565(140, 32, 16));
 
-  // 2. FATIGUE / 精神度：像素閃電白邊 Logo + 圓角清爽翠綠 Bar（愈疲憊 bar 愈短）
   int energyPct = 100 - constrain(myPet.fatigue, 0, 100);
   drawPixelStatBarRow(74, energyPct, 2,
                       tft.color565(118, 198, 52),
                       tft.color565(188, 240, 132),
                       tft.color565(62, 126, 22));
 
-  // 3. HAPPY：像素笑臉白邊 Logo + 圓角明亮金黃 Bar
   drawPixelStatBarRow(126, myPet.happiness, 3,
                       tft.color565(242, 196, 44),
                       tft.color565(255, 236, 138),
                       tft.color565(168, 122, 14));
 
-  // 4. COINS
   canvas.fillRoundRect(padX, 174, innerW, 44, 10, frameCyan);
   canvas.fillRoundRect(padX + 4, 178, innerW - 8, 36, 8, innerDark);
   canvas.setTextSize(3);
@@ -1260,6 +1292,21 @@ void renderActionsPage()
 
   drawMenuScrollBar(itemCount);
   drawBottomNavButtons(true, "< STATS", true, "MAIN >");
+}
+
+void renderEarnSelectPage()
+{
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
+
+  const char *roleGameTitle = (myPet.type == 2) ? "LIFT RUSH" : "CATCH GAME";
+  drawPillMenuCard(18, 46, 204, 48, roleGameTitle);
+  drawPillMenuCard(18, 108, 204, 48, "MTR RUSH");
+
+  canvas.fillRoundRect(60, 224, 120, 38, 10, tft.color565(140, 45, 55));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(92, 235);
+  canvas.print("BACK");
 }
 
 void renderPetInfoPage()
@@ -1367,9 +1414,21 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
+  if (currentState == STATE_EARN_SELECT)
+  {
+    renderEarnSelectPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
   if (currentState == STATE_EARN)
   {
     renderEarnMiniGamePage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+  if (currentState == STATE_MTR_GAME)
+  {
+    renderMtrAlightGame();
     canvas.pushSprite(0, 0);
     return;
   }
@@ -1541,8 +1600,7 @@ void handleScrollableItemClick(int hitIdx)
       break;
     case 4:
       resetMenuScroll();
-      startEarnMiniGame(millis());
-      currentState = STATE_EARN;
+      currentState = STATE_EARN_SELECT;
       break;
     case 5:
       resetMenuScroll();
@@ -1562,8 +1620,53 @@ void handleScrollableItemClick(int hitIdx)
       break;
     }
   }
+  else if (currentState == STATE_ITEM_SELECT)
+  {
+    if (lastBoughtSlotIdx >= 0 && (millis() - lastBoughtAnimMs < 1300))
+      return;
+
+    ShopCardEntry entries[SHOP_MAX_CARDS];
+    int totalCards = buildShopEntries(entries);
+    if (hitIdx < 0 || hitIdx >= totalCards)
+      return;
+
+    const ShopCardEntry &entry = entries[hitIdx];
+    if (entry.kind == 1)
+    {
+      if (!entry.owned && myPet.coins >= entry.price && addItemToBag(entry.id))
+      {
+        myPet.coins -= entry.price;
+        lastBoughtKind = 1;
+        lastBoughtItemId = entry.id;
+        lastBoughtSlotIdx = hitIdx;
+        lastBoughtAnimMs = millis();
+        savePet();
+      }
+    }
+    else if (entry.kind == 2)
+    {
+      if (myPet.coins >= entry.price && myPet.foodQty[entry.id] < 99)
+      {
+        myPet.coins -= entry.price;
+        myPet.foodQty[entry.id]++;
+        lastBoughtKind = 2;
+        lastBoughtItemId = entry.id;
+        lastBoughtSlotIdx = hitIdx;
+        lastBoughtAnimMs = millis();
+        savePet();
+      }
+    }
+  }
   else if (currentState == STATE_FEED_SELECT)
   {
+    bool hasSteroid = (myPet.steroidQty > 0);
+    if (hasSteroid && hitIdx == 0)
+    {
+      useSteroidItem();
+      return;
+    }
+
+    int foodHitIdx = hasSteroid ? (hitIdx - 1) : hitIdx;
     int foodIds[4];
     getRoleFoodIds(myPet.type, foodIds);
     int validFoods[4];
@@ -1575,9 +1678,9 @@ void handleScrollableItemClick(int hitIdx)
         validFoods[validCount++] = foodIds[i];
       }
     }
-    if (hitIdx >= 0 && hitIdx < validCount)
+    if (foodHitIdx >= 0 && foodHitIdx < validCount)
     {
-      int fid = validFoods[hitIdx];
+      int fid = validFoods[foodHitIdx];
       myPet.foodQty[fid]--;
       selectedFoodType = fid;
       myPet.hunger = min(100, myPet.hunger + getFoodHungerGain(fid));
@@ -1621,7 +1724,7 @@ void handleTouch()
   uint16_t tx, ty;
   bool touching = tft.getTouch(&tx, &ty);
 
-  if (currentState == STATE_RESET_GREETING)
+  if (currentState == STATE_RESET_GREETING || isBuyItemAnimActive(millis()))
   {
     wasTouching = touching;
     return;
@@ -1654,13 +1757,47 @@ void handleTouch()
       menuDragging = false;
       menuDidDrag = false;
 
+      if (currentState == STATE_EARN_SELECT)
+      {
+        if (tx >= 18 && tx <= 222 && ty >= 46 && ty <= 94)
+        {
+          startEarnMiniGame(millis());
+          currentState = STATE_EARN;
+        }
+        else if (tx >= 18 && tx <= 222 && ty >= 108 && ty <= 156)
+        {
+          startMtrAlightGame();
+          currentState = STATE_MTR_GAME;
+        }
+        else if (tx >= 60 && tx <= 180 && ty >= 224 && ty <= 262)
+        {
+          resetMenuScroll();
+          currentState = STATE_ACTIONS;
+        }
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
+
       if (currentState == STATE_EARN)
       {
         bool goBack = false;
         if (handleEarnMiniGameTouch(tx, ty, goBack) && goBack)
         {
-          resetMenuScroll();
-          currentState = STATE_ACTIONS;
+          currentState = STATE_EARN_SELECT;
+        }
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
+
+      if (currentState == STATE_MTR_GAME)
+      {
+        if (!handleMtrGameTouch((int)tx, (int)ty))
+        {
+          currentState = STATE_EARN_SELECT;
         }
         lastTouchX = tx;
         lastTouchY = ty;
@@ -1678,7 +1815,8 @@ void handleTouch()
         return;
       }
 
-      if (currentState == STATE_ITEM_SELECT && (int)ty >= SHOP_LIST_TOP && (int)ty <= SHOP_LIST_BOTTOM)
+      if (currentState == STATE_ITEM_SELECT &&
+          (int)ty >= SHOP_LIST_TOP && (int)ty <= SHOP_LIST_BOTTOM)
       {
         menuDragging = true;
         menuDragStartY = ty;
@@ -1715,6 +1853,7 @@ void handleTouch()
             myPet.type = i;
             myPet.stage = 0;
             myPet.fatigue = 0;
+            myPet.steroidQty = 0;
             if (i == 0)
               myPet.variant = random(0, CAT_VARIANT_COUNT);
             else if (i == 1)
@@ -1769,27 +1908,11 @@ void handleTouch()
           currentState = STATE_ACTIONS;
         }
       }
-      else if (currentState == STATE_FEED_SELECT)
-      {
-        if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
-        {
-          resetMenuScroll();
-          currentState = STATE_ACTIONS;
-        }
-      }
-      else if (currentState == STATE_ITEM_SELECT)
+      else if (currentState == STATE_FEED_SELECT || currentState == STATE_ITEM_SELECT || currentState == STATE_PLAY_ITEM_SELECT)
       {
         if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
         {
           lastBoughtSlotIdx = -1;
-          resetMenuScroll();
-          currentState = STATE_ACTIONS;
-        }
-      }
-      else if (currentState == STATE_PLAY_ITEM_SELECT)
-      {
-        if (ty >= 228 && ty <= 264 && tx >= 60 && tx <= 180)
-        {
           resetMenuScroll();
           currentState = STATE_ACTIONS;
         }
@@ -1818,7 +1941,7 @@ void handleTouch()
           int maxS = 0;
           if (currentState == STATE_ITEM_SELECT)
           {
-            maxS = getShopMaxScrollY(SHOP_CARD_COUNT);
+            maxS = getShopMaxScrollY(getShopTotalCardCount());
           }
           else if (currentState == STATE_ACTIONS)
           {
@@ -1828,7 +1951,7 @@ void handleTouch()
           {
             int foodIds[4];
             getRoleFoodIds(myPet.type, foodIds);
-            int cnt = 0;
+            int cnt = (myPet.steroidQty > 0) ? 1 : 0;
             for (int i = 0; i < 4; i++)
             {
               if (myPet.foodQty[foodIds[i]] > 0)
@@ -1885,41 +2008,16 @@ void handleTouch()
     {
       if (currentState == STATE_ITEM_SELECT)
       {
-        ShopCardEntry entries[SHOP_CARD_COUNT];
-        buildShopEntries(entries);
-
-        for (int i = 0; i < SHOP_CARD_COUNT; i++)
+        int totalShopCards = getShopTotalCardCount();
+        if ((int)lastTouchY >= SHOP_LIST_TOP && (int)lastTouchY <= SHOP_LIST_BOTTOM &&
+            (int)lastTouchX >= SHOP_CARD_X && (int)lastTouchX <= SHOP_CARD_X + SHOP_CARD_W)
         {
-          int y0 = SHOP_LIST_TOP + i * SHOP_CARD_STEP - menuScrollY;
-          if ((int)lastTouchX >= SHOP_CARD_X && (int)lastTouchX <= SHOP_CARD_X + SHOP_CARD_W &&
-              (int)lastTouchY >= y0 && (int)lastTouchY <= y0 + SHOP_CARD_H)
+          int contentY = (int)lastTouchY - SHOP_LIST_TOP + menuScrollY;
+          int hitIdx = contentY / SHOP_CARD_STEP;
+          int offsetInItem = contentY % SHOP_CARD_STEP;
+          if (hitIdx >= 0 && hitIdx < totalShopCards && offsetInItem <= SHOP_CARD_H)
           {
-            if (entries[i].kind == 1)
-            {
-              if (!entries[i].owned && myPet.coins >= entries[i].price && addItemToBag(entries[i].id))
-              {
-                myPet.coins -= entries[i].price;
-                lastBoughtSlotIdx = i;
-                lastBoughtAnimMs = millis();
-                lastAnimTime = millis();
-                animFrame = 0;
-                savePet();
-              }
-            }
-            else
-            {
-              if (myPet.coins >= entries[i].price && myPet.foodQty[entries[i].id] < 99)
-              {
-                myPet.coins -= entries[i].price;
-                myPet.foodQty[entries[i].id]++;
-                lastBoughtSlotIdx = i;
-                lastBoughtAnimMs = millis();
-                lastAnimTime = millis();
-                animFrame = 0;
-                savePet();
-              }
-            }
-            break;
+            handleScrollableItemClick(hitIdx);
           }
         }
       }
@@ -1974,16 +2072,12 @@ void loop()
   if (currentState == STATE_RESET_GREETING &&
       (!isResetGreetingAnimActive() || (now - resetGreetingStartMs >= effectiveResetDuration)))
   {
-    // resetGreetingAnimActive = false;
-    // markMainScreenDirty();
-    // currentState = STATE_MAIN;
     resetGreetingAnimActive = false;
     nameCharIdx = 0;
     currentState = STATE_RENAME;
   }
 
-  bool inGreeting = (currentState == STATE_RESET_GREETING);
-
+  bool inGreeting = (currentState == STATE_RESET_GREETING) || isBuyItemAnimActive(now);
   if (lastStageCheckTime == 0)
     lastStageCheckTime = now;
   unsigned long dtStage = now - lastStageCheckTime;
@@ -2034,7 +2128,8 @@ void loop()
   }
 
   if (!isSleeping && !inGreeting && !wifiSyncBusy &&
-      currentState != STATE_VISIT && (now - lastActivityTime >= IDLE_TIMEOUT_MS))
+      currentState != STATE_VISIT && currentState != STATE_MTR_GAME &&
+      (now - lastActivityTime >= IDLE_TIMEOUT_MS))
   {
     enterSleepMode();
     return;
@@ -2059,6 +2154,11 @@ void loop()
   if (!inGreeting && currentState == STATE_EARN)
   {
     updateEarnMiniGame(now);
+  }
+
+  if (!inGreeting && currentState == STATE_MTR_GAME)
+  {
+    updateMtrAlightGame();
   }
 
   if (now - lastAnimTime > 300)
