@@ -82,7 +82,8 @@ inline void resetPetToFactorySelect()
     prefs.end();
 
     myPet.initialized = false;
-    myPet.type = 0;
+    myPet.type = 2;
+    myPet.hairStage = HAIR_STAGE_FULL;
     myPet.stage = 0;
     memset(myPet.name, 0, sizeof(myPet.name));
     strcpy(myPet.name, "MOCHI");

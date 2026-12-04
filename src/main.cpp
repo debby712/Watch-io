@@ -15,6 +15,14 @@ extern "C"
   extern lv_obj_t *ui_MainBg;
 }
 
+#ifndef TEST_ITEM_ID
+#define TEST_ITEM_ID 10
+#endif
+
+#ifndef HAIR_TONIC_ITEM_ID
+#define HAIR_TONIC_ITEM_ID 11
+#endif
+
 // ==========================================
 // 0. Wi-Fi、NTP 與時間設定
 // ==========================================
@@ -127,6 +135,7 @@ enum ScreenState
   STATE_EARN,
   STATE_MTR_GAME,
   STATE_SHAKE_GAME,
+  STATE_BENCH_GAME,
   STATE_FEED_SELECT,
   STATE_ITEM_SELECT,
   STATE_PLAY_ITEM_SELECT,
@@ -195,7 +204,7 @@ void drawMenuScrollBar(int itemCount)
 #include "buy_anim.h"
 #include "mtr_game.h"
 #include "shake_protein.h"
-
+#include "pr_bench_rush.h"
 PetData myPet;
 PetData friendPet;
 bool friendFound = false;
@@ -242,6 +251,8 @@ static int lastRenderedFatigue = -1;
 static int lastRenderedCoins = -1;
 static int lastRenderedStage = -1;
 static int lastRenderedSteroidQty = -1;
+static int lastRenderedHairTonicQty = -1;
+static int lastRenderedHairStage = -1;
 static bool lastRenderedWakeGift = false;
 
 static const int NAV_BTN_Y = 232;
@@ -269,6 +280,7 @@ bool hasItemInBag(int itemId);
 bool addItemToBag(int itemId);
 int countBagItems();
 bool useSteroidItem();
+bool useHairTonicItem();
 const char *getFoodName(int foodId);
 int getFoodCost(int foodId);
 int getFoodHungerGain(int foodId);
@@ -497,7 +509,7 @@ static void drawHydroMinuteHand(int cx, int cy, float angleDeg)
   ptRot(cx, cy, rad, 62.0f, 1.3f, lx3, ly3);
 
   canvas.fillTriangle(lx0, ly0, lx1, ly1, lx3, ly3, lumeCol);
-  canvas.fillTriangle(lx1, ly1, lx2, ly2, lx3, ly3, lumeCol);
+  canvas.fillTriangle(lx1, by1, lx2, by2, lx3, ly3, lumeCol);
 }
 
 static void drawHydroSecondHand(int cx, int cy, float angleDeg)
@@ -570,12 +582,15 @@ void renderPetOnSquareLineScreen()
       (bgPtr != lastRenderedBg) ||
       (animFrame != lastRenderedAnimFrame) ||
       (currentAction != lastRenderedAction) ||
+      (currentAction == "TONIC") ||
       (myPet.hunger != lastRenderedHunger) ||
       (myPet.happiness != lastRenderedHappy) ||
       (myPet.fatigue != lastRenderedFatigue) ||
       (myPet.coins != lastRenderedCoins) ||
       (myPet.stage != lastRenderedStage) ||
       (myPet.steroidQty != lastRenderedSteroidQty) ||
+      (myPet.hairTonicQty != lastRenderedHairTonicQty) ||
+      (myPet.hairStage != lastRenderedHairStage) ||
       (giftNow != lastRenderedWakeGift);
 
   if (!stateChanged)
@@ -585,7 +600,7 @@ void renderPetOnSquareLineScreen()
 
   canvas.pushImage(0, 0, 240, 280, bgPtr);
 
-  drawPetCharacter(120, 172, myPet.type, currentAction, animFrame, 1.65f);
+  drawPetCharacter(120, 172, myPet.type, currentAction, animFrame, 1.4f);
   if (currentAction == "NAP")
   {
     canvas.fillRoundRect(154, 72, 48, 22, 6, tft.color565(18, 28, 48));
@@ -599,6 +614,7 @@ void renderPetOnSquareLineScreen()
   {
     drawWakeGiftOverlay(156, 118, animFrame);
   }
+
   drawBottomNavButtons(true, "< CLOCK", true, "STATS >");
   canvas.pushSprite(0, 0);
 
@@ -612,6 +628,8 @@ void renderPetOnSquareLineScreen()
   lastRenderedCoins = myPet.coins;
   lastRenderedStage = myPet.stage;
   lastRenderedSteroidQty = myPet.steroidQty;
+  lastRenderedHairTonicQty = myPet.hairTonicQty;
+  lastRenderedHairStage = myPet.hairStage;
   lastRenderedWakeGift = giftNow;
 }
 
@@ -641,7 +659,7 @@ void initSquareLineUI()
 }
 
 // ==========================================
-// 6. 永久道具、一次性 Steroid、食物、午睡、存檔與休眠
+// 6. 永久道具、一次性 Steroid / Test / Tonic、食物、午睡、存檔與休眠
 // ==========================================
 const char *getItemName(int itemId)
 {
@@ -669,6 +687,8 @@ const char *getItemName(int itemId)
     return "STEROID";
   case TEST_ITEM_ID:
     return "TEST";
+  case HAIR_TONIC_ITEM_ID:
+    return "TONIC";
   default:
     return "NONE";
   }
@@ -705,6 +725,8 @@ bool hasItemInBag(int itemId)
 {
   if (itemId == STEROID_ITEM_ID)
     return myPet.steroidQty > 0;
+  if (itemId == HAIR_TONIC_ITEM_ID)
+    return myPet.hairTonicQty > 0;
 
   for (int i = 0; i < MAX_BAG_ITEMS; i++)
   {
@@ -721,6 +743,13 @@ bool addItemToBag(int itemId)
     if (myPet.steroidQty >= 99)
       return false;
     myPet.steroidQty++;
+    return true;
+  }
+  if (itemId == HAIR_TONIC_ITEM_ID)
+  {
+    if (myPet.hairTonicQty >= 99)
+      return false;
+    myPet.hairTonicQty++;
     return true;
   }
 
@@ -742,7 +771,7 @@ int countBagItems()
   int cnt = 0;
   for (int i = 0; i < MAX_BAG_ITEMS; i++)
   {
-    if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID)
+    if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID && myPet.bagItems[i] != HAIR_TONIC_ITEM_ID)
       cnt++;
   }
   return cnt;
@@ -752,11 +781,28 @@ bool useSteroidItem()
 {
   if (!consumeAndUseSteroid())
     return false;
+  advanceHairLossOnBoostItem();
   resetMenuScroll();
+  markMainScreenDirty();
+  savePet();
   currentState = STATE_MAIN;
   return true;
 }
+bool useHairTonicItem()
+{
+  if (!consumeAndUseHairTonic())
+    return false;
 
+  resetMenuScroll();
+  currentAction = "TONIC";
+  actionEndTime = millis() + 1800;
+  lastAnimTime = millis();
+  animFrame = 0;
+  markMainScreenDirty();
+  savePet();
+  currentState = STATE_MAIN;
+  return true;
+}
 const char *getFoodName(int foodId)
 {
   switch (foodId)
@@ -902,6 +948,8 @@ void savePet()
   prefs.putInt("coins", myPet.coins);
   prefs.putInt("steroidQty", myPet.steroidQty);
   prefs.putInt("testQty", myPet.testQty);
+  prefs.putInt("tonicQty", myPet.hairTonicQty);
+  prefs.putInt("hairStage", myPet.hairStage);
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
@@ -924,6 +972,8 @@ void loadPet()
     myPet.coins = prefs.getInt("coins", 2000);
     myPet.steroidQty = max(0, prefs.getInt("steroidQty", 0));
     myPet.testQty = max(0, prefs.getInt("testQty", 0));
+    myPet.hairTonicQty = max(0, prefs.getInt("tonicQty", 0));
+    myPet.hairStage = constrain(prefs.getInt("hairStage", HAIR_STAGE_FULL), HAIR_STAGE_FULL, MAX_HAIR_STAGE);
 
     memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
     if (prefs.isKey("bag"))
@@ -936,6 +986,11 @@ void loadPet()
       if (myPet.bagItems[i] == STEROID_ITEM_ID)
       {
         myPet.steroidQty = min(99, myPet.steroidQty + 1);
+        myPet.bagItems[i] = 0;
+      }
+      else if (myPet.bagItems[i] == HAIR_TONIC_ITEM_ID)
+      {
+        myPet.hairTonicQty = min(99, myPet.hairTonicQty + 1);
         myPet.bagItems[i] = 0;
       }
     }
@@ -960,6 +1015,7 @@ void enterSleepMode()
   activePlayItem = 0;
   lastBoughtSlotIdx = -1;
   shakeGame.active = false;
+  benchGame.active = false;
   menuDragging = false;
   menuDidDrag = false;
   savePet();
@@ -1305,10 +1361,28 @@ void renderEarnSelectPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
+  const int itemCount = 4;
   const char *roleGameTitle = (myPet.type == 2) ? "LIFT RUSH" : "CATCH GAME";
-  drawPillMenuCard(18, 34, 204, 46, roleGameTitle);
-  drawPillMenuCard(18, 88, 204, 46, "MTR RUSH");
-  drawPillMenuCard(18, 142, 204, 46, "SHAKE PRO");
+  const char *labels[itemCount] = {
+      roleGameTitle,
+      "MTR RUSH",
+      "SHAKE PRO",
+      "PR BENCH"};
+
+  menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(itemCount));
+
+  canvas.setClipRect(OUTER_PAD_X, MENU_LIST_TOP, 208, MENU_LIST_H + 3);
+  for (int i = 0; i < itemCount; i++)
+  {
+    int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
+    if (iy + MENU_ITEM_H + 3 < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM + 3)
+      continue;
+
+    drawPillMenuCard(OUTER_PAD_X + 2, iy, 196, MENU_ITEM_H, labels[i]);
+  }
+  canvas.clearClipRect();
+
+  drawMenuScrollBar(itemCount);
 
   canvas.fillRoundRect(60, 224, 120, 38, 10, tft.color565(140, 45, 55));
   canvas.setTextSize(2);
@@ -1446,6 +1520,12 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
+  if (currentState == STATE_BENCH_GAME)
+  {
+    renderPrBenchRushPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
   if (currentState == STATE_FEED_SELECT)
   {
     renderFeedSelectPage();
@@ -1481,12 +1561,8 @@ void renderUI()
 
   if (currentState == STATE_SELECT)
   {
-    const char *types[3] = {"CAT", "DOG", "LIFTER"};
-    for (int i = 0; i < 3; i++)
-    {
-      int by = 36 + i * 58;
-      drawPillMenuCard(18, by, 204, 46, types[i]);
-    }
+    const char *types[1] = {"LIFTER"};
+    currentState = STATE_RESET_GREETING;
   }
   else if (currentState == STATE_RENAME)
   {
@@ -1634,6 +1710,34 @@ void handleScrollableItemClick(int hitIdx)
       break;
     }
   }
+  else if (currentState == STATE_EARN_SELECT)
+  {
+    switch (hitIdx)
+    {
+    case 0:
+      resetMenuScroll();
+      startEarnMiniGame(millis());
+      currentState = STATE_EARN;
+      break;
+    case 1:
+      resetMenuScroll();
+      startMtrAlightGame();
+      currentState = STATE_MTR_GAME;
+      break;
+    case 2:
+      resetMenuScroll();
+      enterShakeProteinStartPage();
+      currentState = STATE_SHAKE_GAME;
+      break;
+    case 3:
+      resetMenuScroll();
+      enterPrBenchStartPage();
+      currentState = STATE_BENCH_GAME;
+      break;
+    default:
+      break;
+    }
+  }
   else if (currentState == STATE_ITEM_SELECT)
   {
     if (lastBoughtSlotIdx >= 0 && (millis() - lastBoughtAnimMs < 1300))
@@ -1675,6 +1779,7 @@ void handleScrollableItemClick(int hitIdx)
   {
     bool hasSteroid = (myPet.steroidQty > 0);
     bool hasTest = (myPet.testQty > 0);
+    bool hasTonic = (myPet.hairTonicQty > 0);
     int idx = hitIdx;
 
     if (hasSteroid)
@@ -1693,9 +1798,22 @@ void handleScrollableItemClick(int hitIdx)
       {
         if (consumeAndUseTestItem())
         {
+          advanceHairLossOnBoostItem();
           resetMenuScroll();
+          markMainScreenDirty();
+          savePet();
           currentState = STATE_MAIN;
         }
+        return;
+      }
+      idx--;
+    }
+
+    if (hasTonic)
+    {
+      if (idx == 0)
+      {
+        useHairTonicItem();
         return;
       }
       idx--;
@@ -1794,25 +1912,25 @@ void handleTouch()
 
       if (currentState == STATE_EARN_SELECT)
       {
-        if (tx >= 18 && tx <= 222 && ty >= 34 && ty <= 80)
-        {
-          startEarnMiniGame(millis());
-          currentState = STATE_EARN;
-        }
-        else if (tx >= 18 && tx <= 222 && ty >= 88 && ty <= 134)
-        {
-          startMtrAlightGame();
-          currentState = STATE_MTR_GAME;
-        }
-        else if (tx >= 18 && tx <= 222 && ty >= 142 && ty <= 188)
-        {
-          enterShakeProteinStartPage();
-          currentState = STATE_SHAKE_GAME;
-        }
-        else if (tx >= 60 && tx <= 180 && ty >= 224 && ty <= 262)
+        if (ty >= 224 && ty <= 262 && tx >= 60 && tx <= 180)
         {
           resetMenuScroll();
           currentState = STATE_ACTIONS;
+          lastTouchX = tx;
+          lastTouchY = ty;
+          wasTouching = true;
+          return;
+        }
+        if ((int)ty >= MENU_LIST_TOP && (int)ty <= MENU_LIST_BOTTOM)
+        {
+          menuDragging = true;
+          menuDragStartY = ty;
+          menuDragStartScrollY = menuScrollY;
+          menuDidDrag = false;
+          lastTouchX = tx;
+          lastTouchY = ty;
+          wasTouching = true;
+          return;
         }
         lastTouchX = tx;
         lastTouchY = ty;
@@ -1849,6 +1967,20 @@ void handleTouch()
       {
         bool goBack = false;
         handleShakeProteinTouch(tx, ty, true, goBack);
+        if (goBack)
+        {
+          currentState = STATE_EARN_SELECT;
+        }
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
+      }
+
+      if (currentState == STATE_BENCH_GAME)
+      {
+        bool goBack = false;
+        handlePrBenchRushTouch(tx, ty, true, goBack);
         if (goBack)
         {
           currentState = STATE_EARN_SELECT;
@@ -1897,39 +2029,30 @@ void handleTouch()
 
       if (currentState == STATE_SELECT)
       {
-        for (int i = 0; i < 3; i++)
-        {
-          int by = 36 + i * 58;
-          if ((int)ty >= by && (int)ty <= by + 46)
-          {
-            unsigned long tNow = millis();
-            randomSeed(micros() ^ millis());
-            myPet.type = i;
-            myPet.stage = 0;
-            myPet.fatigue = 0;
-            myPet.steroidQty = 0;
-            if (i == 0)
-              myPet.variant = random(0, CAT_VARIANT_COUNT);
-            else if (i == 1)
-              myPet.variant = random(0, DOG_VARIANT_COUNT);
-            else
-              myPet.variant = random(0, LIFTER_VARIANT_COUNT);
-            elapsedStageMs = 0;
-            memset(myPet.name, 0, sizeof(myPet.name));
-            strcpy(myPet.name, "MOCHI ");
-            nameCharIdx = 0;
-            myPet.initialized = true;
-            savePet();
-            startPostSelectGreetingAnim(tNow);
-            resetGreetingAnimActive = true;
-            resetGreetingStartMs = tNow;
-            currentState = STATE_RESET_GREETING;
-            lastTouchX = tx;
-            lastTouchY = ty;
-            wasTouching = true;
-            return;
-          }
-        }
+        unsigned long tNow = millis();
+        randomSeed(micros() ^ tNow);
+        myPet.type = 2;
+        myPet.stage = 0;
+        myPet.fatigue = 0;
+        myPet.steroidQty = 0;
+        myPet.testQty = 0;
+        myPet.hairTonicQty = 0;
+        myPet.hairStage = HAIR_STAGE_FULL;
+        myPet.variant = random(0, LIFTER_VARIANT_COUNT);
+        elapsedStageMs = 0;
+        memset(myPet.name, 0, sizeof(myPet.name));
+        strcpy(myPet.name, "MOCHI ");
+        nameCharIdx = 0;
+        myPet.initialized = true;
+        savePet();
+        startPostSelectGreetingAnim(tNow);
+        resetGreetingAnimActive = true;
+        resetGreetingStartMs = tNow;
+        currentState = STATE_RESET_GREETING;
+        lastTouchX = tx;
+        lastTouchY = ty;
+        wasTouching = true;
+        return;
       }
       else if (currentState == STATE_RENAME)
       {
@@ -2001,11 +2124,17 @@ void handleTouch()
           {
             maxS = getMaxMenuScrollY(8);
           }
+          else if (currentState == STATE_EARN_SELECT)
+          {
+            maxS = getMaxMenuScrollY(4);
+          }
           else if (currentState == STATE_FEED_SELECT)
           {
             int foodIds[4];
             getRoleFoodIds(myPet.type, foodIds);
-            int cnt = ((myPet.steroidQty > 0) ? 1 : 0) + ((myPet.testQty > 0) ? 1 : 0);
+            int cnt = ((myPet.steroidQty > 0) ? 1 : 0) +
+                      ((myPet.testQty > 0) ? 1 : 0) +
+                      ((myPet.hairTonicQty > 0) ? 1 : 0);
             for (int i = 0; i < 4; i++)
             {
               if (myPet.foodQty[foodIds[i]] > 0)
@@ -2075,7 +2204,7 @@ void handleTouch()
           }
         }
       }
-      else if ((currentState == STATE_ACTIONS || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
+      else if ((currentState == STATE_ACTIONS || currentState == STATE_EARN_SELECT || currentState == STATE_FEED_SELECT || currentState == STATE_PLAY_ITEM_SELECT) &&
                (int)lastTouchY >= MENU_LIST_TOP && (int)lastTouchY <= MENU_LIST_BOTTOM &&
                (int)lastTouchX >= 16 && (int)lastTouchX <= 220)
       {
@@ -2182,7 +2311,8 @@ void loop()
   }
 
   if (!isSleeping && !inGreeting && !wifiSyncBusy &&
-      currentState != STATE_VISIT && currentState != STATE_MTR_GAME && currentState != STATE_SHAKE_GAME &&
+      currentState != STATE_VISIT && currentState != STATE_MTR_GAME &&
+      currentState != STATE_SHAKE_GAME && currentState != STATE_BENCH_GAME &&
       (now - lastActivityTime >= IDLE_TIMEOUT_MS))
   {
     enterSleepMode();
@@ -2220,6 +2350,11 @@ void loop()
     updateShakeProteinGame(now);
   }
 
+  if (!inGreeting && currentState == STATE_BENCH_GAME)
+  {
+    updatePrBenchGame(now);
+  }
+
   if (now - lastAnimTime > 300)
   {
     lastAnimTime = now;
@@ -2233,8 +2368,8 @@ void loop()
     {
       activePlayItem = 0;
     }
+    markMainScreenDirty();
   }
-
   renderUI();
   delay(20);
 }

@@ -12,6 +12,10 @@
 #define TEST_ITEM_ID 10
 #endif
 
+#ifndef HAIR_TONIC_ITEM_ID
+#define HAIR_TONIC_ITEM_ID 11
+#endif
+
 extern LGFX tft;
 extern LGFX_Sprite canvas;
 extern PetData myPet;
@@ -40,6 +44,23 @@ extern void drawResetGreetingLineInCard(int lineIdx, int x, int y, int w, int h,
 
 // 由 shake_protein.h 提供
 extern bool consumeAndUseTestItem();
+
+// 使用 STEROID 或 TEST 一次 -> 脫髮/光頭階段往後一級（0: 滿髮 -> 1: 脫髮 -> 2: 光頭）
+inline void advanceHairLossOnBoostItem()
+{
+    myPet.hairStage = constrain(myPet.hairStage + 1, HAIR_STAGE_FULL, MAX_HAIR_STAGE);
+}
+
+// 使用藍色生髮水 TONIC（放入 FEED 使用）-> 回復一級（2: 光頭 -> 1: 脫髮 -> 0: 滿髮）
+inline bool consumeAndUseHairTonic()
+{
+    if (myPet.hairTonicQty <= 0)
+        return false;
+    myPet.hairTonicQty--;
+    myPet.hairStage = constrain(myPet.hairStage - 1, HAIR_STAGE_FULL, MAX_HAIR_STAGE);
+    myPet.happiness = min(100, myPet.happiness + 15);
+    return true;
+}
 
 extern int getFoodHungerGain(int foodId);
 extern const char *getItemName(int itemId);
@@ -134,6 +155,10 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
         else if (iconKind == 4)
         {
             drawRedSteroidIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconScale);
+        }
+        else if (iconKind == 5)
+        {
+            drawBlueHairTonicIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconScale);
         }
 
         int textX = iconX + iconPx + 10;
@@ -336,7 +361,7 @@ inline void drawFadingPixelIcon8(int kind, int id, int cx, int cy, int scale,
     }
 }
 
-// 購買成功後以 bgMenu240x280 為背景：上方 "Bought" 卡片 + 下方正方形 Card（跟 ItemCard 一樣有 Shadow）包住渐變 Pixel Art
+// 購買成功後以 bgMenu240x280 為背景：上方 "Bought" 卡片 + 下方正方形 Card 包住漸變 Pixel Art
 inline void drawBoughtDialog(int boughtKind, int boughtId, int frame)
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -461,13 +486,14 @@ inline void renderItemSelectPage()
     canvas.print("BACK");
 }
 
-// FEED 頁面：顯示現有食物 + 已擁有的 STEROID + 已擁有的紅色 TEST
+// FEED 頁面：顯示現有食物 + 已擁有的 STEROID + 已擁有的紅色 TEST + 已擁有的藍色生髮水 TONIC
 inline void renderFeedSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
     bool hasSteroid = (myPet.steroidQty > 0);
     bool hasTest = (myPet.testQty > 0);
+    bool hasTonic = (myPet.hairTonicQty > 0);
 
     int foodIds[4];
     getRoleFoodIds(myPet.type, foodIds);
@@ -482,7 +508,7 @@ inline void renderFeedSelectPage()
         }
     }
 
-    int totalListCount = (hasSteroid ? 1 : 0) + (hasTest ? 1 : 0) + validCount;
+    int totalListCount = (hasSteroid ? 1 : 0) + (hasTest ? 1 : 0) + (hasTonic ? 1 : 0) + validCount;
 
     if (totalListCount == 0)
     {
@@ -506,7 +532,7 @@ inline void renderFeedSelectPage()
             if (iy + MENU_ITEM_H + 3 >= MENU_LIST_TOP && iy <= MENU_LIST_BOTTOM + 3)
             {
                 char subBuf[24];
-                snprintf(subBuf, sizeof(subBuf), "QTY x%d  USE BOOST", myPet.steroidQty);
+                snprintf(subBuf, sizeof(subBuf), "QTY x%d  HAIR -1LV", myPet.steroidQty);
                 drawPillMenuCard(18, iy, 196, MENU_ITEM_H, "STEROID", subBuf, true, 3, STEROID_ITEM_ID);
             }
         }
@@ -518,8 +544,20 @@ inline void renderFeedSelectPage()
             if (iy + MENU_ITEM_H + 3 >= MENU_LIST_TOP && iy <= MENU_LIST_BOTTOM + 3)
             {
                 char subBuf[24];
-                snprintf(subBuf, sizeof(subBuf), "QTY x%d  +30 HUN +25 HAP", myPet.testQty);
+                snprintf(subBuf, sizeof(subBuf), "QTY x%d  HAIR -1LV", myPet.testQty);
                 drawPillMenuCard(18, iy, 196, MENU_ITEM_H, "TEST", subBuf, true, 4, TEST_ITEM_ID);
+            }
+        }
+
+        if (hasTonic)
+        {
+            int iy = MENU_LIST_TOP + rowIdx * MENU_ITEM_STEP - menuScrollY;
+            rowIdx++;
+            if (iy + MENU_ITEM_H + 3 >= MENU_LIST_TOP && iy <= MENU_LIST_BOTTOM + 3)
+            {
+                char subBuf[24];
+                snprintf(subBuf, sizeof(subBuf), "QTY x%d  HAIR +1LV", myPet.hairTonicQty);
+                drawPillMenuCard(18, iy, 196, MENU_ITEM_H, "TONIC", subBuf, true, 5, HAIR_TONIC_ITEM_ID);
             }
         }
 
@@ -554,7 +592,7 @@ inline void renderPlayItemSelectPage()
     int bagCount = 0;
     for (int i = 0; i < MAX_BAG_ITEMS; i++)
     {
-        if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID)
+        if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID && myPet.bagItems[i] != HAIR_TONIC_ITEM_ID)
         {
             bagIds[bagCount++] = myPet.bagItems[i];
         }

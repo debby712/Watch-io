@@ -7,6 +7,12 @@ static const int MAX_STAGE = 4;                                       // 0..4 �
 static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一個 Stage
 static const int STEROID_ITEM_ID = 99;
 
+// 毛髮階段：0 = 滿髮, 1 = 脫髮, 2 = 光頭
+static const int HAIR_STAGE_FULL = 0;
+static const int HAIR_STAGE_THIN = 1;
+static const int HAIR_STAGE_BALD = 2;
+static const int MAX_HAIR_STAGE = 2;
+
 struct PetData
 {
     int variant = 0; // 隨機款式
@@ -20,8 +26,10 @@ struct PetData
     int coins = 2000;
     int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
     int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
-    int steroidQty = 0; // 一次性使用道具 Steroid 數量
-    int testQty = 0;
+    int steroidQty = 0;   // 一次性使用道具 Steroid 數量
+    int testQty = 0;      // 一次性使用道具 Test 數量
+    int hairTonicQty = 0; // 一次性使用道具生髮水數量（放入 FEED 使用）
+    int hairStage = 0;    // 0: 滿髮, 1: 脫髮, 2: 光頭
 };
 
 enum FaceExpression
@@ -46,6 +54,24 @@ extern PetData myPet;
 inline int getPetStage()
 {
     return constrain(myPet.stage, 0, MAX_STAGE);
+}
+
+inline int getPetHairStage()
+{
+    return constrain(myPet.hairStage, HAIR_STAGE_FULL, MAX_HAIR_STAGE);
+}
+
+inline const char *getHairStageLabel(int hairStage)
+{
+    switch (constrain(hairStage, HAIR_STAGE_FULL, MAX_HAIR_STAGE))
+    {
+    case HAIR_STAGE_THIN:
+        return "HAIR LOSS";
+    case HAIR_STAGE_BALD:
+        return "BALD";
+    default:
+        return "FULL HAIR";
+    }
 }
 
 inline const char *getStageLabel(int type, int stage)
@@ -130,7 +156,7 @@ inline bool isHappyLow2Grid(int happy)
 
 inline FaceExpression resolveFaceExpression(const String &state, int hunger, int happiness, int stage)
 {
-    if (state == "EAT" || state == "PET" || state == "PLAY" || state == "STEROID")
+    if (state == "EAT" || state == "PET" || state == "PLAY" || state == "STEROID" || state == "TONIC")
     {
         return EXPR_HAPPY;
     }
@@ -147,4 +173,13 @@ inline FaceExpression resolveFaceExpression(const String &state, int hunger, int
         return EXPR_TIRED;
     }
     return EXPR_NORMAL;
+}
+
+// 生髮水毛髮恢復：BALD(2) -> THIN(1) -> FULL(0)
+inline void restoreHairStageByTonic()
+{
+    if (myPet.hairStage > HAIR_STAGE_FULL)
+    {
+        myPet.hairStage = max(HAIR_STAGE_FULL, myPet.hairStage - 1);
+    }
 }

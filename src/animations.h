@@ -80,6 +80,40 @@ inline void drawSteroidUseAnimation(int cx, int cy, int frame)
     canvas.print("STAGE UP!");
 }
 
+// 一次性道具 TONIC 使用動畫（藍色生髮水瓶 + 滴落水滴 + 光環，不含文字）
+inline void drawTonicUseAnimation(int cx, int cy, int frame)
+{
+    int step = frame % 4;
+    int bottleX = cx + 44 - (step * 3);
+    int bottleY = cy - 30 + ((step % 2 == 0) ? -4 : 4);
+
+    uint16_t tonicBlue = canvas.color565(46, 152, 245);
+    uint16_t tonicLight = canvas.color565(152, 222, 255);
+    uint16_t capSilver = canvas.color565(216, 226, 238);
+
+    // 藍色生髮水瓶
+    canvas.fillRoundRect(bottleX - 7, bottleY - 10, 14, 20, 3, tonicBlue);
+    canvas.drawRoundRect(bottleX - 7, bottleY - 10, 14, 20, 3, tonicLight);
+    canvas.fillRect(bottleX - 4, bottleY - 14, 8, 4, capSilver);
+    canvas.fillRect(bottleX - 4, bottleY - 2, 8, 6, TFT_WHITE);
+
+    // 滴落水滴
+    int dropX = bottleX - 10 - (step * 3);
+    int dropY = bottleY + 4 + (step * 6);
+    canvas.fillCircle(dropX, dropY, 3, tonicLight);
+
+    // 毛髮復甦光環與星點
+    int ringR = 24 + step * 6;
+    canvas.drawCircle(cx, cy - 6, ringR, (step % 2 == 0) ? tonicBlue : tonicLight);
+
+    for (int i = 0; i < 4; i++)
+    {
+        int px = cx + ((i % 2 == 0) ? -1 : 1) * (22 + step * 5 + i * 3);
+        int py = cy - 22 - step * 4 - i * 3;
+        canvas.fillRect(px, py, 4, 4, (i % 2 == 0) ? tonicLight : TFT_YELLOW);
+    }
+}
+
 // 餵食動畫
 inline void drawEatingFoodAnimation(int cx, int cy, int frame)
 {
@@ -265,7 +299,8 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
 
     uint16_t faceBg = (type == 0) ? getCatOverlayMaskColor(myPet.variant)
                       : (type == 2 && myPet.variant == 1)
-                          ? canvas.color565(146, 94, 58)
+                          ? ((myPet.hairStage == HAIR_STAGE_BALD) ? canvas.color565(244, 218, 184)
+                                                                  : canvas.color565(146, 94, 58))
                           : getStageVisualStyle(type, stage).mainCol;
 
     canvas.fillRect(leftEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 2, faceBg);
@@ -328,6 +363,7 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
 inline void drawPetCharacter(int cx, int cy, int type, const String &state, int frame, float extraScale = 1.0f)
 {
     int stage = getPetStage();
+    int hairStage = getPetHairStage();
     StageVisualStyle style = getStageVisualStyle(type, stage);
     FaceExpression expr = resolveFaceExpression(state, myPet.hunger, myPet.happiness, stage);
 
@@ -347,9 +383,9 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
     {
         bounce = (frame % 2 == 0) ? 0 : -2;
     }
-    if (state == "PLAY" || state == "STEROID")
+    if (state == "PLAY" || state == "STEROID" || state == "TONIC")
     {
-        if (state == "STEROID")
+        if (state == "STEROID" || state == "TONIC")
             bounce = (frame % 2 == 0) ? -9 : 2;
         else if (activePlayItem == 3)
             bounce = (frame % 2 == 0) ? -7 : 2;
@@ -362,8 +398,8 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
         bounce = (frame % 2 == 0) ? -4 : 2;
     cy += bounce + dy;
 
-    const char *spriteState = (state == "STEROID") ? "PLAY" : state.c_str();
-    const uint8_t (*sprite)[16] = getAnimatedSprite16(type, myPet.variant, spriteState, activePlayItem, frame);
+    const char *spriteState = (state == "STEROID" || state == "TONIC") ? "PLAY" : state.c_str();
+    const uint8_t (*sprite)[16] = getAnimatedSprite16(type, myPet.variant, spriteState, activePlayItem, frame, hairStage);
     drawPixelPet16(cx, cy, sprite, drawScale,
                    style.mainCol, style.accentCol, style.eyeHiCol, myPet.variant, type);
     drawStageExpressionOverlay(cx, cy, type, stage, expr, scaled, frame);
@@ -376,6 +412,11 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
     if (state == "STEROID")
     {
         drawSteroidUseAnimation(cx, cy, frame);
+    }
+
+    if (state == "TONIC")
+    {
+        drawTonicUseAnimation(cx, cy, frame);
     }
 
     if (state == "EAT")
