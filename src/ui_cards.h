@@ -482,6 +482,7 @@ inline void renderItemSelectPage()
 
     menuScrollY = constrain(menuScrollY, 0, getCardGridMaxScrollY(cardCount));
 
+    // 1. 先畫底層 2-Column 1x1 Grid Cards
     canvas.setClipRect(0, GRID_LIST_TOP, 230, GRID_LIST_H + 4);
     for (int i = 0; i < cardCount; i++)
     {
@@ -505,6 +506,11 @@ inline void renderItemSelectPage()
                            entries[i].name, subBuf, priceBuf,
                            canAfford, false, animFrame);
     }
+    canvas.clearClipRect();
+
+    // 2. 用背景圖裁切頂部 Header 區（0..45），徹底清掉往上捲動殘留的卡片像素，再畫餘額徽章
+    canvas.setClipRect(0, 0, 240, GRID_LIST_TOP);
+    canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
     canvas.clearClipRect();
 
     canvas.fillRoundRect(48, 17, 144, 24, 10, tft.color565(34, 76, 146));

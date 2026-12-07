@@ -871,10 +871,7 @@ const char *getFoodName(int foodId)
 {
   switch (foodId)
   {
-  case FOOD_CAN:
-    return "CAN";
-  case FOOD_TREATS:
-    return "TREATS";
+
   case FOOD_SALMON:
     return "SALMON";
   case FOOD_MILK:
@@ -908,10 +905,7 @@ int getFoodCost(int foodId)
 {
   switch (foodId)
   {
-  case FOOD_CAN:
-    return 120;
-  case FOOD_TREATS:
-    return 200;
+
   case FOOD_SALMON:
     return 280;
   case FOOD_MILK:
@@ -945,10 +939,7 @@ int getFoodHungerGain(int foodId)
 {
   switch (foodId)
   {
-  case FOOD_CAN:
-    return 20;
-  case FOOD_TREATS:
-    return 15;
+
   case FOOD_SALMON:
     return 30;
   case FOOD_MILK:
@@ -982,10 +973,7 @@ int getFoodHappyGain(int foodId)
 {
   switch (foodId)
   {
-  case FOOD_CAN:
-    return 5;
-  case FOOD_TREATS:
-    return 15;
+
   case FOOD_SALMON:
     return 12;
   case FOOD_MILK:
