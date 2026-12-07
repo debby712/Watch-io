@@ -74,6 +74,6 @@ inline void renderBuyItemAnimOverlay(unsigned long nowMs)
     }
     else if (buyAnimKind == 2)
     {
-        drawFoodIcon8(iconCx, iconCy, buyAnimId, 5);
+        drawBaseFood32(iconCx, iconCy, buyAnimId, 5);
     }
 }

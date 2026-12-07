@@ -6,7 +6,8 @@ static const int FOOD_COUNT = 8;
 static const int MAX_STAGE = 4;                                       // 0..4 共 5 個 Stage
 static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一個 Stage
 static const int STEROID_ITEM_ID = 99;
-
+static const int EVO_UNLOCK_STAGE = 3; // Stage 3 解鎖 Steroid / Test
+static const unsigned long NAP_DURATION_MS = 15UL * 60UL * 1000UL;
 // 毛髮階段：0 = 滿髮, 1 = 脫髮, 2 = 光頭
 static const int HAIR_STAGE_FULL = 0;
 static const int HAIR_STAGE_THIN = 1;
@@ -17,8 +18,9 @@ struct PetData
 {
     int variant = 0; // 隨機款式
     bool initialized = false;
-    int type = 0;  // 0: CAT, 1: DOG, 2: LIFTER
-    int stage = 0; // 0..4 五個 Stage 階段
+    int type = 0;      // 0: CAT, 1: DOG, 2: LIFTER
+    int stage = 0;     // 0..4 五個 Stage 階段
+    int evoPoints = 0; // 目前 Stage 累積的進化點數
     char name[12] = "MOCHI";
     int hunger = 80;
     int happiness = 80;
@@ -30,6 +32,8 @@ struct PetData
     int testQty = 0;      // 一次性使用道具 Test 數量
     int hairTonicQty = 0; // 一次性使用道具生髮水數量（放入 FEED 使用）
     int hairStage = 0;    // 0: 滿髮, 1: 脫髮, 2: 光頭
+    bool isNapping = false;
+    unsigned long napStartMs = 0;
 };
 
 enum FaceExpression
@@ -50,6 +54,7 @@ struct StageVisualStyle
 };
 
 extern PetData myPet;
+extern int getWorkoutEvoGain(int itemId);
 
 inline int getPetStage()
 {
@@ -109,6 +114,93 @@ inline const char *getStageLabel(int type, int stage)
             return "SENIOR";
         }
     }
+}
+
+// 每升一級所需進化點數：
+// Stage 0 -> 1 -> 2 -> 3 各需 100 點（合計 300 點 ≈ 約 7 天）
+// Stage 3 -> 4 需 300 點（≈ 約 7 天，可用器材與 Steroid / Test 加速）
+inline int getRequiredEvoPointsForStage(int stage)
+{
+    int s = constrain(stage, 0, MAX_STAGE);
+    if (s >= MAX_STAGE)
+    {
+        return 999999;
+    }
+    if (s < EVO_UNLOCK_STAGE)
+    {
+        return 100;
+    }
+    return 300;
+}
+
+// 器材價值梯度：依指定器材 ID 回傳每次 Workout 獲得的進化點數
+// 新增器材只要在這裡補參數或 case 即可
+inline int getWorkoutEvoGainByIds(
+    int itemId,
+    int idDumbell,
+    int idKettle,
+    int idBarbell,
+    int idBench,
+    int idTreadmill)
+{
+    if (itemId == idDumbell)
+        return 8;
+    if (itemId == idKettle)
+        return 11;
+    if (itemId == idBarbell)
+        return 15;
+    if (itemId == idBench)
+        return 18;
+    if (itemId == idTreadmill)
+        return 21;
+    return 5; // 徒手或其他基礎訓練
+}
+
+// Stage < 3 時不可使用 Steroid / Test
+inline bool canUseEnhancer(int stage)
+{
+    return stage >= EVO_UNLOCK_STAGE;
+}
+
+// 結算 myPet 進化點數並處理升級（支援跨階進位）
+inline bool addEvolutionPoints(int gainPoints)
+{
+    if (gainPoints <= 0)
+    {
+        return false;
+    }
+    if (myPet.stage >= MAX_STAGE)
+    {
+        myPet.stage = MAX_STAGE;
+        myPet.evoPoints = 0;
+        return false;
+    }
+
+    myPet.evoPoints += gainPoints;
+    bool leveledUp = false;
+
+    while (myPet.stage < MAX_STAGE)
+    {
+        int req = getRequiredEvoPointsForStage(myPet.stage);
+        if (myPet.evoPoints >= req)
+        {
+            myPet.evoPoints -= req;
+            myPet.stage++;
+            leveledUp = true;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    if (myPet.stage >= MAX_STAGE)
+    {
+        myPet.stage = MAX_STAGE;
+        myPet.evoPoints = 0;
+    }
+
+    return leveledUp;
 }
 
 // 貓狗：Stage 0 最快掉 -> Stage 4 最慢掉
@@ -182,4 +274,78 @@ inline void restoreHairStageByTonic()
     {
         myPet.hairStage = max(HAIR_STAGE_FULL, myPet.hairStage - 1);
     }
+}
+
+// 推進掉髮階段（供 Steroid / Test 等高負荷道具呼叫）：FULL(0) -> THIN(1) -> BALD(2)
+inline void advanceHairLossOnBoostItem()
+{
+    if (myPet.hairStage < MAX_HAIR_STAGE)
+    {
+        myPet.hairStage = min(MAX_HAIR_STAGE, myPet.hairStage + 1);
+    }
+}
+
+// 套用 Steroid / Test（需達 Stage 3）：
+// - 增加進化點數（加快 Stage 3 -> 4 衝刺）
+// - 增加 fatigue 並推進掉髮階段
+inline bool applyEnhancerItemEffect(bool isTest)
+{
+    if (!canUseEnhancer(myPet.stage))
+    {
+        return false;
+    }
+
+    int evoBoost = isTest ? 45 : 35;
+    addEvolutionPoints(evoBoost);
+
+    int fatigueGain = isTest ? 32 : 25;
+    myPet.fatigue = constrain(myPet.fatigue + fatigueGain, 0, 100);
+
+    advanceHairLossOnBoostItem();
+    return true;
+}
+
+// 啟動 15 分鐘 Nap 計時
+inline void startNapSession(unsigned long nowMs = millis())
+{
+    myPet.isNapping = true;
+    myPet.napStartMs = nowMs;
+}
+
+// 取得剩餘 Nap 毫秒數（已結束則回傳 0）
+inline unsigned long getNapRemainingMs(unsigned long nowMs = millis())
+{
+    if (!myPet.isNapping)
+    {
+        return 0;
+    }
+    unsigned long elapsed = nowMs - myPet.napStartMs;
+    if (elapsed >= NAP_DURATION_MS)
+    {
+        return 0;
+    }
+    return NAP_DURATION_MS - elapsed;
+}
+
+// 檢查目前是否仍在 15 分鐘 Nap 期間（若逾時會自動結算並回傳 false）
+inline bool isNappingActive(unsigned long nowMs = millis())
+{
+    if (!myPet.isNapping)
+    {
+        return false;
+    }
+    if ((nowMs - myPet.napStartMs) >= NAP_DURATION_MS)
+    {
+        myPet.isNapping = false;
+        myPet.fatigue = max(0, myPet.fatigue - 20);
+        myPet.happiness = min(100, myPet.happiness + 8);
+        return false;
+    }
+    return true;
+}
+
+// 15 分鐘內被喚醒（Weak Mon）時：若仍在 15 分鐘內，維持 Napping 狀態
+inline bool resolveWakeMonDuringNap(unsigned long nowMs = millis())
+{
+    return isNappingActive(nowMs);
 }

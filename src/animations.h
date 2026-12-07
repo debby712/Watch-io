@@ -51,7 +51,102 @@ inline void drawPixelHeart8(int cx, int cy, int scale, uint16_t fillCol, uint16_
     drawPixelSprite8(cx, cy, HEART_8, scale, fillCol, hiCol);
 }
 
-// 一次性道具 STEROID 使用動畫（單一藥瓶 + 能量光環 + STAGE UP 提示）
+// 繪製山洞場景背景
+inline void drawCaveNapBackground(int cx, int cy)
+{
+    int w = canvas.width();
+    int h = canvas.height();
+    if (w <= 0 || h <= 0)
+    {
+        w = 240;
+        h = 280;
+    }
+
+    uint16_t caveBg = canvas.color565(24, 22, 32);
+    uint16_t rockDark = canvas.color565(42, 38, 52);
+    uint16_t rockMid = canvas.color565(64, 58, 76);
+    uint16_t rockHi = canvas.color565(88, 80, 102);
+    uint16_t floorDark = canvas.color565(34, 32, 44);
+    uint16_t floorEdge = canvas.color565(74, 68, 88);
+
+    canvas.fillScreen(caveBg);
+
+    int wallH = max(28, h / 5);
+    canvas.fillRect(0, 0, w, wallH, rockDark);
+    for (int x = 0; x < w; x += 12)
+    {
+        int archDrop = ((x - cx) * (x - cx)) / max(1, (w * w) / 32);
+        int topRockH = max(10, wallH - min(wallH - 8, archDrop));
+        canvas.fillRect(x, 0, 12, topRockH, rockMid);
+        canvas.fillRect(x + 2, max(0, topRockH - 4), 8, 4, rockHi);
+    }
+
+    int sideW = max(14, w / 12);
+    canvas.fillRect(0, 0, sideW, h, rockDark);
+    canvas.fillRect(w - sideW, 0, sideW, h, rockDark);
+    canvas.fillRect(sideW - 3, wallH, 3, h - wallH, rockMid);
+    canvas.fillRect(w - sideW, wallH, 3, h - wallH, rockMid);
+
+    int groundTop = min(h - 42, cy + 44);
+    canvas.fillRect(0, groundTop, w, h - groundTop, floorDark);
+    canvas.drawFastHLine(0, groundTop, w, floorEdge);
+}
+
+// 繪製一顆像素階梯式 "Z"
+static inline void drawPixelLetterZ(int x, int y, int s, uint16_t col)
+{
+    int px = max(1, s);
+    canvas.fillRect(x, y, 4 * px, px, col);
+    canvas.fillRect(x + 2 * px, y + px, px, px, col);
+    canvas.fillRect(x + px, y + 2 * px, px, px, col);
+    canvas.fillRect(x, y + 3 * px, 4 * px, px, col);
+}
+
+// Napping Animation：上方飄動的紫藕色像素 Z 與 15 分鐘倒數
+inline void drawNapZzzAnimation(int cx, int cy, int frame, unsigned long remainingMs)
+{
+    uint16_t zDeep = canvas.color565(138, 108, 164);
+    uint16_t zMid = canvas.color565(162, 136, 186);
+    uint16_t zLight = canvas.color565(188, 168, 208);
+    uint16_t zFaint = canvas.color565(212, 202, 224);
+
+    int step = frame % 4;
+    int lift = step * 4;
+
+    drawPixelLetterZ(cx - 24 - step * 2, cy - 34 - lift, 2, zMid);
+    drawPixelLetterZ(cx - 6 + (step % 2) * 2, cy - 48 - lift, 3, zDeep);
+    drawPixelLetterZ(cx + 18 + step, cy - 38 - lift, 2, zLight);
+    drawPixelLetterZ(cx + 34 + step * 2, cy - 54 - lift, 2, zFaint);
+
+    unsigned long totalSec = (remainingMs + 999UL) / 1000UL;
+    unsigned int mins = totalSec / 60UL;
+    unsigned int secs = totalSec % 60UL;
+
+    char buf[24];
+    snprintf(buf, sizeof(buf), "NAP %02u:%02u", mins, secs);
+
+    canvas.fillRoundRect(cx - 38, 8, 76, 18, 5, canvas.color565(28, 25, 38));
+    canvas.drawRoundRect(cx - 38, 8, 76, 18, 5, zLight);
+    canvas.setTextSize(1);
+    canvas.setTextColor(zFaint);
+    canvas.setCursor(cx - 28, 13);
+    canvas.print(buf);
+}
+
+// 完整 Napping 場景：山洞背景 + 趴睡熊 + ZZZ 動畫
+inline void drawNapScene(int cx, int cy, int frame, float extraScale = 1.0f, unsigned long remainingMs = NAP_DURATION_MS)
+{
+    drawCaveNapBackground(cx, cy);
+
+    int breatheDy = (frame % 2 == 0) ? 0 : 1;
+    int pxSize = max(3, (int)lroundf(5.0f * extraScale));
+    int bearCy = cy + 6;
+
+    drawBearNapSprite32(cx, bearCy, pxSize, breatheDy);
+    drawNapZzzAnimation(cx, bearCy - 22, frame, remainingMs);
+}
+
+// 一次性道具 STEROID 使用動畫
 inline void drawSteroidUseAnimation(int cx, int cy, int frame)
 {
     int step = frame % 4;
@@ -80,7 +175,7 @@ inline void drawSteroidUseAnimation(int cx, int cy, int frame)
     canvas.print("STAGE UP!");
 }
 
-// 一次性道具 TONIC 使用動畫（藍色生髮水瓶 + 滴落水滴 + 光環，不含文字）
+// 一次性道具 TONIC 使用動畫
 inline void drawTonicUseAnimation(int cx, int cy, int frame)
 {
     int step = frame % 4;
@@ -91,18 +186,15 @@ inline void drawTonicUseAnimation(int cx, int cy, int frame)
     uint16_t tonicLight = canvas.color565(152, 222, 255);
     uint16_t capSilver = canvas.color565(216, 226, 238);
 
-    // 藍色生髮水瓶
     canvas.fillRoundRect(bottleX - 7, bottleY - 10, 14, 20, 3, tonicBlue);
     canvas.drawRoundRect(bottleX - 7, bottleY - 10, 14, 20, 3, tonicLight);
     canvas.fillRect(bottleX - 4, bottleY - 14, 8, 4, capSilver);
     canvas.fillRect(bottleX - 4, bottleY - 2, 8, 6, TFT_WHITE);
 
-    // 滴落水滴
     int dropX = bottleX - 10 - (step * 3);
     int dropY = bottleY + 4 + (step * 6);
     canvas.fillCircle(dropX, dropY, 3, tonicLight);
 
-    // 毛髮復甦光環與星點
     int ringR = 24 + step * 6;
     canvas.drawCircle(cx, cy - 6, ringR, (step % 2 == 0) ? tonicBlue : tonicLight);
 
@@ -114,16 +206,16 @@ inline void drawTonicUseAnimation(int cx, int cy, int frame)
     }
 }
 
-// 餵食動畫
+// 餵食動畫（食物圖示縮小為 2x 並靠攏角色）
 inline void drawEatingFoodAnimation(int cx, int cy, int frame)
 {
     int step = frame % 4;
-    int foodX = cx + 64 - (step * 6);
-    int foodY = cy + 6 + ((step % 2 == 0) ? -5 : 5);
+    int foodX = cx + 42 - (step * 4);
+    int foodY = cy + 4 + ((step % 2 == 0) ? -3 : 3);
 
     if (step < 3)
     {
-        drawFoodIcon8(foodX, foodY, selectedFoodType, 3);
+        drawBaseFood32(foodX, foodY, selectedFoodType, 2);
     }
     else
     {
@@ -131,8 +223,8 @@ inline void drawEatingFoodAnimation(int cx, int cy, int frame)
                             : (selectedFoodType == 3) ? TFT_WHITE
                             : (selectedFoodType == 4) ? TFT_CYAN
                                                       : TFT_ORANGE;
-        canvas.fillRect(cx + 48, cy - 16, 6, 6, crumbCol);
-        canvas.fillRect(cx + 58, cy + 4, 6, 6, TFT_PINK);
+        canvas.fillRect(cx + 34, cy - 10, 4, 4, crumbCol);
+        canvas.fillRect(cx + 42, cy + 4, 4, 4, TFT_PINK);
     }
 }
 
@@ -291,6 +383,15 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
     }
 
     int sInt = max(1, (int)lroundf(scale));
+
+    int bearVariant = ((myPet.variant % LIFTER_VARIANT_COUNT) + LIFTER_VARIANT_COUNT) % LIFTER_VARIANT_COUNT;
+    if (type == 2 && bearVariant == 1)
+    {
+        int pxSize = max(2, (int)lroundf(sInt * 0.85f));
+        drawBearSpriteExpression32(cx, cy, stage, expr, frame, pxSize);
+        return;
+    }
+
     int topY = cy - (int)lroundf((16.0f * scale) / 2.0f);
     int leftEyeX = cx - (int)lroundf(3.0f * scale);
     int rightEyeX = cx + (int)lroundf(3.0f * scale);
@@ -362,6 +463,13 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
 
 inline void drawPetCharacter(int cx, int cy, int type, const String &state, int frame, float extraScale = 1.0f)
 {
+    unsigned long now = millis();
+    if (state == "NAP" || isNappingActive(now))
+    {
+        drawNapScene(cx, cy, frame, extraScale, getNapRemainingMs(now));
+        return;
+    }
+
     int stage = getPetStage();
     int hairStage = getPetHairStage();
     StageVisualStyle style = getStageVisualStyle(type, stage);
