@@ -1526,40 +1526,46 @@ void renderEarnSelectPage()
   canvas.setCursor(92, 235);
   canvas.print("BACK");
 }
-
 void renderPetInfoPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  canvas.fillRoundRect(16, 42, 208, 68, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 42, 208, 68, 10, tft.color565(34, 76, 146));
+  canvas.fillRoundRect(16, 36, 208, 60, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 36, 208, 60, 10, tft.color565(34, 76, 146));
   canvas.setTextSize(1);
   canvas.setTextColor(tft.color565(48, 92, 168));
-  canvas.setCursor(26, 52);
+  canvas.setCursor(26, 44);
   canvas.print("PET NAME");
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(26, 74);
+  canvas.setCursor(26, 64);
   canvas.print(myPet.name);
 
-  canvas.fillRoundRect(16, 126, 208, 68, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 126, 208, 68, 10, tft.color565(34, 76, 146));
+  canvas.fillRoundRect(16, 106, 208, 98, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 106, 208, 98, 10, tft.color565(34, 76, 146));
   canvas.setTextSize(1);
   canvas.setTextColor(tft.color565(48, 92, 168));
-  canvas.setCursor(26, 136);
-  canvas.print("STAGE");
+  canvas.setCursor(26, 114);
+  canvas.print("STAGE & WEIGHT");
+
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(26, 158);
-  canvas.printf("%s (%d/%d)", getStageLabel(myPet.type, myPet.stage), myPet.stage, MAX_STAGE);
+  canvas.setCursor(26, 132);
+  canvas.printf("%s ", getStageLabel(myPet.type, myPet.stage));
+
+  float weightKg = getPetWeightKg();
+  canvas.setTextSize(2);
+  canvas.setTextColor(tft.color565(34, 76, 146));
+  canvas.setCursor(26, 164);
+  canvas.printf("%.1fKG", weightKg);
 
   canvas.fillRoundRect(60, 222, 120, 38, 10, tft.color565(140, 45, 55));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
   canvas.setCursor(92, 233);
   canvas.print("BACK");
+  canvas.setTextSize(1);
 }
-
 void renderSettingsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);

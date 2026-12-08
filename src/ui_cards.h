@@ -327,9 +327,23 @@ inline void drawSquareGridCard(int x, int y, int w, int h,
     }
 
     // 食物圖示縮小並置中（2x 縮放，落在卡片中央區域 cy + 40）
+    int topReserve = 12;
+    int bottomReserve = (subText != nullptr && subText[0] != '\0') ? 32 : 20;
+
+    if (topRightText != nullptr && topRightText[0] != '\0')
+    {
+        int trW = (int)strlen(topRightText) * 6;
+        canvas.setTextColor(subTextCol);
+        canvas.setCursor(x + w - trW - 6, cy + 6);
+        canvas.print(topRightText);
+    }
+
     int iconScale = (iconKind == 2) ? 2 : 3;
+
+    int iconAreaTop = cy + topReserve;
+    int iconAreaBottom = cy + h - bottomReserve;
     int iconCx = x + w / 2;
-    int iconCy = (iconKind == 2) ? (cy + 40) : (cy + 44);
+    int iconCy = iconAreaTop + (iconAreaBottom - iconAreaTop) / 2;
     if (iconKind == 1)
     {
         drawItemIcon8(iconCx, iconCy, iconId, iconScale);
@@ -495,15 +509,9 @@ inline void renderItemSelectPage()
         char priceBuf[12];
         snprintf(priceBuf, sizeof(priceBuf), "$%d", entries[i].price);
 
-        char subBuf[16];
-        if (entries[i].kind == 2)
-            snprintf(subBuf, sizeof(subBuf), "x%d", myPet.foodQty[entries[i].id]);
-        else
-            snprintf(subBuf, sizeof(subBuf), "ITEM");
-
         drawSquareGridCard(cx, cy, cw, ch,
                            entries[i].kind, entries[i].id,
-                           entries[i].name, subBuf, priceBuf,
+                           entries[i].name, nullptr, priceBuf,
                            canAfford, false, animFrame);
     }
     canvas.clearClipRect();

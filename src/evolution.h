@@ -132,7 +132,30 @@ inline int getRequiredEvoPointsForStage(int stage)
     }
     return 300;
 }
+// 計算目前總進化點數（0..600）
+inline int getTotalEvoPoints()
+{
+    int s = constrain(myPet.stage, 0, MAX_STAGE);
+    if (s >= MAX_STAGE)
+    {
+        return 600;
+    }
 
+    int total = 0;
+    for (int i = 0; i < s; ++i)
+    {
+        total += getRequiredEvoPointsForStage(i);
+    }
+    total += max(0, myPet.evoPoints);
+    return min(600, total);
+}
+
+// 將進化點數換算為 KG：起算 50 KG，Stage 4 滿點（600 點）對應 800 KG
+inline float getPetWeightKg()
+{
+    int totalPts = getTotalEvoPoints();
+    return 50.0f + (totalPts * 750.0f) / 600.0f;
+}
 // 器材價值梯度：依指定器材 ID 回傳每次 Workout 獲得的進化點數
 // 新增器材只要在這裡補參數或 case 即可
 inline int getWorkoutEvoGainByIds(

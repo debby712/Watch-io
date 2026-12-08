@@ -9,7 +9,7 @@ extern int selectedFoodType;
 extern int activePlayItem;
 extern PetData myPet;
 
-// 依 activePlayItem (1..8) 與 animFrame (0..3) 計算角色位移
+// 依 activePlayItem (1..9) 與 animFrame (0..3) 計算角色位移
 inline void getItemMotionOffsets(int itemId, int frame, int &petDx, int &petDy)
 {
     petDx = 0;
@@ -17,7 +17,7 @@ inline void getItemMotionOffsets(int itemId, int frame, int &petDx, int &petDy)
     if (itemId <= 0)
         return;
 
-    if (itemId == 5 || itemId == 6 || itemId == 7)
+    if (itemId == 5 || itemId == 6 || itemId == 7 || itemId == 9)
     {
         petDy = (frame % 2 == 1) ? -3 : 3;
         petDx = ((frame / 2) % 2 == 0) ? -1 : 1;
@@ -102,7 +102,7 @@ static inline void drawPixelLetterZ(int x, int y, int s, uint16_t col)
     canvas.fillRect(x, y + 3 * px, 4 * px, px, col);
 }
 
-// Napping Animation：上方飄動的紫藕色像素 Z 與 15 分鐘倒數
+// Napping Animation：上方飄動的紫藕色像素 Z 與倒數計時
 inline void drawNapZzzAnimation(int cx, int cy, int frame, unsigned long remainingMs)
 {
     uint16_t zDeep = canvas.color565(138, 108, 164);
@@ -229,8 +229,10 @@ inline void drawEatingFoodAnimation(int cx, int cy, int frame)
 }
 
 // 道具 / 健身器材互動動畫
-inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame)
+inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, int itemScale = 1)
 {
+    int s32 = max(1, itemScale);
+
     if (itemId == 1)
     {
         int swingX = (frame % 2 == 0) ? -7 : 7;
@@ -266,8 +268,10 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame)
         int rightDbX = cx + 44;
         int dbY = pressingUp ? (cy - 54) : (cy - 22);
 
-        drawPixelSprite8(leftDbX, dbY, DUMBELL_PIXEL_8, 3, TFT_SILVER, TFT_RED);
-        drawPixelSprite8(rightDbX, dbY, DUMBELL_PIXEL_8, 3, TFT_SILVER, TFT_RED);
+        drawPixelSprite32(leftDbX, dbY, DUMBELL_PIXEL_32, s32,
+                          canvas.color565(204, 134, 72), canvas.color565(214, 52, 46));
+        drawPixelSprite32(rightDbX, dbY, DUMBELL_PIXEL_32, s32,
+                          canvas.color565(204, 134, 72), canvas.color565(214, 52, 46));
 
         if (pressingUp)
         {
@@ -392,6 +396,8 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
         return;
     }
 
+    StageVisualStyle stageStyle = getStageVisualStyle(type, stage);
+
     int topY = cy - (int)lroundf((16.0f * scale) / 2.0f);
     int leftEyeX = cx - (int)lroundf(3.0f * scale);
     int rightEyeX = cx + (int)lroundf(3.0f * scale);
@@ -402,7 +408,7 @@ inline void drawStageExpressionOverlay(int cx, int cy, int type, int stage,
                       : (type == 2 && myPet.variant == 1)
                           ? ((myPet.hairStage == HAIR_STAGE_BALD) ? canvas.color565(244, 218, 184)
                                                                   : canvas.color565(146, 94, 58))
-                          : getStageVisualStyle(type, stage).mainCol;
+                          : stageStyle.mainCol;
 
     canvas.fillRect(leftEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 2, faceBg);
     canvas.fillRect(rightEyeX - sInt, eyeY - sInt, sInt * 2, sInt * 2, faceBg);
@@ -514,7 +520,7 @@ inline void drawPetCharacter(int cx, int cy, int type, const String &state, int 
 
     if (state == "PLAY" && activePlayItem > 0)
     {
-        drawItemInteractionAnimation(cx, cy, activePlayItem, frame);
+        drawItemInteractionAnimation(cx, cy, activePlayItem, frame, 1);
     }
 
     if (state == "STEROID")
