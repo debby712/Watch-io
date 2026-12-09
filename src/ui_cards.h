@@ -143,6 +143,7 @@ extern int getItemCost(int itemId);
 extern bool hasItemInBag(int itemId);
 extern const char *getFoodName(int foodId);
 extern int getFoodCost(int foodId);
+extern const char *getWorkoutName(int workoutId);
 
 // 依角色回傳專屬 4 種道具 ID
 inline void getRoleItemIds(int petType, int outIds[4])
@@ -198,7 +199,7 @@ inline void drawPillMenuCard(int x, int y, int w, int h,
         int iconY = y + (h - iconPx) / 2;
         if (iconKind == 1)
         {
-            drawItemIcon8(iconX + iconPx / 2, iconY + iconPx / 2, iconId, iconScale);
+            drawBaseItem32(iconX + iconPx / 2, iconY + iconPx / 2, iconId, iconScale);
         }
         else if (iconKind == 2)
         {
@@ -338,7 +339,7 @@ inline void drawSquareGridCard(int x, int y, int w, int h,
         canvas.print(topRightText);
     }
 
-    int iconScale = (iconKind == 2) ? 2 : 3;
+    int iconScale = (iconKind < 3) ? 2 : 3;
 
     int iconAreaTop = cy + topReserve;
     int iconAreaBottom = cy + h - bottomReserve;
@@ -346,7 +347,7 @@ inline void drawSquareGridCard(int x, int y, int w, int h,
     int iconCy = iconAreaTop + (iconAreaBottom - iconAreaTop) / 2;
     if (iconKind == 1)
     {
-        drawItemIcon8(iconCx, iconCy, iconId, iconScale);
+        drawWorkoutById32(iconCx, iconCy, iconId, iconScale);
     }
     else if (iconKind == 2)
     {
@@ -395,7 +396,7 @@ inline void drawFadingPixelIcon8(int kind, int id, int cx, int cy, int scale,
     const int drawY = cy - pxSize / 2 + (int)lroundf((1.0f - fadeT) * 6.0f);
 
     if (kind == 1)
-        drawItemIcon8(drawX + pxSize / 2, drawY + pxSize / 2, id, safeScale);
+        drawWorkoutById32(drawX + pxSize / 2, drawY + pxSize / 2, id, safeScale);
     else if (kind == 2)
         drawFoodById32(drawX + pxSize / 2, drawY + pxSize / 2, id, safeScale);
 
@@ -586,7 +587,7 @@ inline void renderFeedSelectPage()
         canvas.setTextSize(1);
         canvas.setTextColor(TFT_BLACK);
         canvas.setCursor(36, 110);
-        canvas.print("NO FOOD IN BAG (BUY IN ITEM)");
+        canvas.print("NO FOOD IN BAG");
     }
     else
     {
@@ -647,7 +648,7 @@ inline void renderFeedSelectPage()
     canvas.setCursor(92, 238);
     canvas.print("BACK");
 }
-
+// PLAY / WORKOUT 頁面：2-Column Square Grid 顯示 Bag 已持有器材/道具
 inline void renderPlayItemSelectPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -656,33 +657,47 @@ inline void renderPlayItemSelectPage()
     int bagCount = 0;
     for (int i = 0; i < MAX_BAG_ITEMS; i++)
     {
-        if (myPet.bagItems[i] > 0 && myPet.bagItems[i] != STEROID_ITEM_ID && myPet.bagItems[i] != HAIR_TONIC_ITEM_ID)
+        int id = myPet.bagItems[i];
+        if (id > 0 && id != STEROID_ITEM_ID && id != HAIR_TONIC_ITEM_ID && id != TEST_ITEM_ID)
         {
-            bagIds[bagCount++] = myPet.bagItems[i];
+            bagIds[bagCount++] = id;
         }
     }
-    int totalItems = bagCount + 1;
-    menuScrollY = constrain(menuScrollY, 0, getMaxMenuScrollY(totalItems));
 
-    canvas.setClipRect(16, MENU_LIST_TOP, 204, MENU_LIST_H + 3);
-    for (int i = 0; i < totalItems; i++)
+    if (bagCount == 0)
     {
-        int iy = MENU_LIST_TOP + i * MENU_ITEM_STEP - menuScrollY;
-        if (iy + MENU_ITEM_H + 3 < MENU_LIST_TOP || iy > MENU_LIST_BOTTOM + 3)
-            continue;
-
-        if (i < bagCount)
-        {
-            int id = bagIds[i];
-            drawPillMenuCard(18, iy, 196, MENU_ITEM_H, getItemName(id), nullptr, true, 1, id);
-        }
-        else
-        {
-            drawPillMenuCard(18, iy, 196, MENU_ITEM_H, (myPet.type == 2) ? "WORKOUT" : "PLAY");
-        }
+        canvas.fillRoundRect(18, 96, 204, 44, 12, tft.color565(34, 76, 146));
+        canvas.fillRoundRect(18, 93, 204, 44, 12, tft.color565(248, 250, 252));
+        canvas.setTextSize(1);
+        canvas.setTextColor(TFT_BLACK);
+        const char *emptyMsg = "NO EQUIPMENTS IN BAG";
+        int msgW = (int)strlen(emptyMsg) * 6;
+        canvas.setCursor(120 - msgW / 2, 110);
+        canvas.print(emptyMsg);
     }
-    canvas.clearClipRect();
-    drawMenuScrollBar(totalItems);
+    else
+    {
+        menuScrollY = constrain(menuScrollY, 0, getCardGridMaxScrollY(bagCount));
+        canvas.setClipRect(0, GRID_LIST_TOP, 230, GRID_LIST_H + 4);
+
+        for (int i = 0; i < bagCount; i++)
+        {
+            int cx, cy, cw, ch;
+            getGridCardRect(i, menuScrollY, cx, cy, cw, ch);
+            if (cy + ch + 4 < GRID_LIST_TOP || cy > GRID_LIST_BOTTOM + 4)
+                continue;
+
+            int id = bagIds[i];
+            char subBuf[16];
+            snprintf(subBuf, sizeof(subBuf), "+%d EVO", getWorkoutEvoGain(id));
+            drawSquareGridCard(cx, cy, cw, ch, 1, id,
+                               getWorkoutName(id), subBuf, nullptr,
+                               true, false, animFrame);
+        }
+
+        canvas.clearClipRect();
+        drawGridScrollBar(bagCount);
+    }
 
     canvas.fillRoundRect(60, 228, 120, 36, 10, tft.color565(140, 45, 55));
     canvas.setTextSize(2);

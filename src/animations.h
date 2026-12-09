@@ -237,20 +237,20 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
     {
         int swingX = (frame % 2 == 0) ? -7 : 7;
         int swingY = (frame % 2 == 0) ? -3 : 3;
-        drawItemIcon8(cx + 64 + swingX, cy - 20 + swingY, 1, 3);
+        drawWorkoutById32(cx + 64 + swingX, cy - 20 + swingY, 1, 3);
         canvas.fillRect(cx + 74, cy - 38 - (frame * 3), 5, 5, TFT_YELLOW);
     }
     else if (itemId == 2)
     {
         int ballX = cx + 66 - (frame % 3) * 5;
         int ballY = cy + 24 - ((frame % 2 == 0) ? 18 : 0);
-        drawItemIcon8(ballX, ballY, 2, 3);
+        drawWorkoutById32(ballX, ballY, 2, 3);
     }
     else if (itemId == 3)
     {
         int waveX = (frame % 2 == 0) ? -10 : 10;
         int waveY = -28 - ((frame % 2) * 7);
-        drawItemIcon8(cx + 60 + waveX, cy + waveY, 3, 3);
+        drawWorkoutById32(cx + 60 + waveX, cy + waveY, 3, 3);
         drawPixelHeart8(cx - 64, cy - 48 - (frame * 3), 2, TFT_PINK, TFT_WHITE);
     }
     else if (itemId == 4)
@@ -259,7 +259,7 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
         canvas.fillRoundRect(cx - 56, beltY, 112, 9, 3, canvas.color565(90, 100, 120));
         int offset = (frame * 16) % 82;
         canvas.fillRect(cx - 46 + offset, beltY + 3, 12, 3, TFT_CYAN);
-        drawItemIcon8(cx + 68, cy - 12 + ((frame % 2 == 0) ? -5 : 5), 4, 3);
+        drawWorkoutById32(cx + 68, cy - 12 + ((frame % 2 == 0) ? -5 : 5), 4, 3);
     }
     else if (itemId == 5)
     {
@@ -268,10 +268,8 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
         int rightDbX = cx + 44;
         int dbY = pressingUp ? (cy - 54) : (cy - 22);
 
-        drawPixelSprite32(leftDbX, dbY, DUMBELL_PIXEL_32, s32,
-                          canvas.color565(204, 134, 72), canvas.color565(214, 52, 46));
-        drawPixelSprite32(rightDbX, dbY, DUMBELL_PIXEL_32, s32,
-                          canvas.color565(204, 134, 72), canvas.color565(214, 52, 46));
+        drawWorkoutById32(leftDbX, dbY, WORKOUT_DUMBBELL);
+        drawWorkoutById32(rightDbX, dbY, WORKOUT_DUMBBELL);
 
         if (pressingUp)
         {
@@ -286,7 +284,7 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
         int swingX = (frame == 1) ? -22 : (frame == 3) ? 22
                                                        : ((frame % 2 == 0) ? -14 : 14);
         int swingY = (frame % 2 == 1) ? -34 : -14;
-        drawItemIcon8(cx + swingX, cy + swingY, 6, 3);
+        drawWorkoutById32(cx + swingX, cy + swingY, 6, 3);
     }
     else if (itemId == 7)
     {

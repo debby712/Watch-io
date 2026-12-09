@@ -136,9 +136,9 @@ enum ScreenState
   STATE_MTR_GAME,
   STATE_SHAKE_GAME,
   STATE_BENCH_GAME,
-  STATE_FEED_SELECT,
-  STATE_ITEM_SELECT,
-  STATE_PLAY_ITEM_SELECT,
+  STATE_FEED_SELECT,      // feed
+  STATE_ITEM_SELECT,      // shop
+  STATE_PLAY_ITEM_SELECT, // workout
   STATE_PET_INFO,
   STATE_SETTINGS,
   STATE_VISIT
@@ -867,6 +867,27 @@ bool useHairTonicItem()
   currentState = STATE_MAIN;
   return true;
 }
+// 依器材 ID 取得顯示名稱（與 getFoodName 風格對齊）
+inline const char *getWorkoutName(int workoutId)
+{
+  switch (workoutId)
+  {
+  case WORKOUT_DUMBBELL:
+    return "DUMBBELL";
+  case WORKOUT_KETTLEBELL:
+    return "KETTLEBELL";
+  case WORKOUT_BARBELL:
+    return "BARBELL";
+  case WORKOUT_TREADMILL:
+    return "TREADMILL";
+  case WORKOUT_BENCH:
+    return "BENCH";
+  case WORKOUT_HACK_SQUAT:
+    return "HACK SQUAT";
+  default:
+    return "NONE";
+  }
+}
 const char *getFoodName(int foodId)
 {
   switch (foodId)
@@ -1190,11 +1211,14 @@ void resetMenuScroll()
 
 void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, const char *rightLabel)
 {
+  bool allowLeft = showLeft && (currentState != STATE_MAIN);
+  bool allowRight = showRight && (currentState != STATE_ACTIONS);
+
   uint16_t btnFill = tft.color565(24, 32, 48);
   uint16_t btnBorder = tft.color565(120, 175, 225);
 
   canvas.setTextSize(1);
-  if (showLeft && leftLabel != nullptr)
+  if (allowLeft && leftLabel != nullptr)
   {
     canvas.fillRoundRect(NAV_LEFT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnFill);
     canvas.drawRoundRect(NAV_LEFT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnBorder);
@@ -1203,7 +1227,7 @@ void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, 
     canvas.print(leftLabel);
   }
 
-  if (showRight && rightLabel != nullptr)
+  if (allowRight && rightLabel != nullptr)
   {
     canvas.fillRoundRect(NAV_RIGHT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnFill);
     canvas.drawRoundRect(NAV_RIGHT_X, NAV_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, btnBorder);
@@ -1212,7 +1236,6 @@ void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, 
     canvas.print(rightLabel);
   }
 }
-
 bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
 {
   if ((int)ty < NAV_BTN_Y || (int)ty > NAV_BTN_Y + NAV_BTN_H)
@@ -1239,12 +1262,12 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
   }
   else if (currentState == STATE_MAIN)
   {
-    if (hitLeft)
-    {
-      currentState = STATE_LV_UI;
-      petDistance = 0;
-      return true;
-    }
+    // if (hitLeft)
+    // {
+    //   currentState = STATE_LV_UI;
+    //   petDistance = 0;
+    //   return true;
+    // }
     if (hitRight)
     {
       currentState = STATE_STATS;
@@ -1275,13 +1298,13 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
       currentState = STATE_STATS;
       return true;
     }
-    if (hitRight)
-    {
-      resetMenuScroll();
-      markMainScreenDirty();
-      currentState = STATE_MAIN;
-      return true;
-    }
+    // if (hitRight)
+    // {
+    //   resetMenuScroll();
+    //   markMainScreenDirty();
+    //   currentState = STATE_MAIN;
+    //   return true;
+    // }
   }
 
   return false;
@@ -1614,11 +1637,11 @@ void renderUI()
     return;
   }
 
-  if (currentState == STATE_LV_UI)
-  {
-    renderWatchFacePage();
-    return;
-  }
+  // if (currentState == STATE_LV_UI)
+  // {
+  //   renderWatchFacePage();
+  //   return;
+  // }
 
   if (currentState == STATE_MAIN)
   {
@@ -1701,11 +1724,12 @@ void renderUI()
 
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  if (currentState == STATE_SELECT)
-  {
-    currentState = STATE_RESET_GREETING;
-  }
-  else if (currentState == STATE_RENAME)
+  // if (currentState == STATE_SELECT)
+  // {
+  //   currentState = STATE_RESET_GREETING;
+  // }
+
+  if (currentState == STATE_RENAME)
   {
     for (int i = 0; i < 6; i++)
     {
@@ -2107,7 +2131,7 @@ void handleTouch()
         return;
       }
 
-      if ((currentState == STATE_LV_UI || currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
+      if ((currentState == STATE_MAIN || currentState == STATE_STATS || currentState == STATE_ACTIONS) &&
           handleBottomNavTouch(tx, ty))
       {
         lastTouchX = tx;
@@ -2172,13 +2196,14 @@ void handleTouch()
         myPet.napStartMs = 0;
         myPet.variant = random(0, LIFTER_VARIANT_COUNT);
         elapsedStageMs = 0;
+        resetGreetingAnimActive = true;
+
         memset(myPet.name, 0, sizeof(myPet.name));
         strcpy(myPet.name, "MOCHI ");
         nameCharIdx = 0;
         myPet.initialized = true;
         savePet();
         startPostSelectGreetingAnim(tNow);
-        resetGreetingAnimActive = true;
         resetGreetingStartMs = tNow;
         currentState = STATE_RESET_GREETING;
         lastTouchX = tx;
@@ -2384,7 +2409,7 @@ void loop()
 
   unsigned long effectiveResetDuration = (RESET_ANIM_DURATION_MS > 0) ? RESET_ANIM_DURATION_MS : 4000;
   if (currentState == STATE_RESET_GREETING &&
-      (!isResetGreetingAnimActive() || (now - resetGreetingStartMs >= effectiveResetDuration)))
+      (!isResetGreetingAnimActive() || (now >= resetGreetingStartMs && (now - resetGreetingStartMs >= effectiveResetDuration))))
   {
     resetGreetingAnimActive = false;
     nameCharIdx = 0;

@@ -70,7 +70,7 @@ inline void renderBuyItemAnimOverlay(unsigned long nowMs)
     int iconCy = boxY + 86;
     if (buyAnimKind == 1)
     {
-        drawItemIcon8(iconCx, iconCy, buyAnimId, 5);
+        drawBaseItem32(iconCx, iconCy, buyAnimId, 5);
     }
     else if (buyAnimKind == 2)
     {

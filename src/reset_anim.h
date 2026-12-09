@@ -31,7 +31,7 @@ extern void markMainScreenDirty();
 static const int FACTORY_DEFAULT_COINS = 2000;
 static const int FACTORY_DEFAULT_HUNGER = 80;
 static const int FACTORY_DEFAULT_HAPPINESS = 80;
-static const int FACTORY_DEFAULT_FOODS[FOOD_COUNT] = {2, 0, 2, 0};
+static const int FACTORY_DEFAULT_FOODS[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
 
 // ==========================================
 // 2. 兩頁分段淡入／停留2秒／一起上移淡出（全數 textSize = 2）
@@ -74,7 +74,45 @@ static const unsigned long P2_EXIT_END = P2_EXIT_START + GREETING_MOVE_MS;      
 
 static const unsigned long RESET_ANIM_DURATION_MS = P2_EXIT_END;
 
-// 重置出廠預設狀態，並回到選角色頁（STATE_SELECT）
+// // 重置出廠預設狀態，並回到選角色頁（STATE_SELECT）
+// inline void resetPetToFactorySelect()
+// {
+//     prefs.begin("tamagotchi", false);
+//     prefs.clear();
+//     prefs.end();
+
+//     myPet.initialized = false;
+//     myPet.type = 2;
+//     myPet.hairStage = HAIR_STAGE_FULL;
+//     myPet.stage = 0;
+//     memset(myPet.name, 0, sizeof(myPet.name));
+//     strcpy(myPet.name, "MOCHI");
+//     myPet.hunger = FACTORY_DEFAULT_HUNGER;
+//     myPet.happiness = FACTORY_DEFAULT_HAPPINESS;
+//     myPet.coins = FACTORY_DEFAULT_COINS;
+//     memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
+//     for (int i = 0; i < FOOD_COUNT; i++)
+//     {
+//         myPet.foodQty[i] = FACTORY_DEFAULT_FOODS[i];
+//     }
+
+//     activePlayItem = 0;
+//     lastBoughtSlotIdx = -1;
+//     elapsedStageMs = 0;
+//     currentAction = "IDLE";
+//     animFrame = 0;
+//     petDistance = 0;
+//     nameCharIdx = 0;
+//     confirmResetPet = false;
+//     resetGreetingAnimActive = false;
+//     resetMenuScroll();
+
+//     savePet();
+//     currentState = STATE_SELECT;
+// }
+
+static bool resetPendingSelect = false;
+
 inline void resetPetToFactorySelect()
 {
     prefs.begin("tamagotchi", false);
@@ -85,6 +123,13 @@ inline void resetPetToFactorySelect()
     myPet.type = 2;
     myPet.hairStage = HAIR_STAGE_FULL;
     myPet.stage = 0;
+    myPet.evoPoints = 0;
+    myPet.fatigue = 0;
+    myPet.steroidQty = 0;
+    myPet.testQty = 0;
+    myPet.hairTonicQty = 0;
+    myPet.isNapping = false;
+    myPet.napStartMs = 0;
     memset(myPet.name, 0, sizeof(myPet.name));
     strcpy(myPet.name, "MOCHI");
     myPet.hunger = FACTORY_DEFAULT_HUNGER;
@@ -104,13 +149,17 @@ inline void resetPetToFactorySelect()
     petDistance = 0;
     nameCharIdx = 0;
     confirmResetPet = false;
-    resetGreetingAnimActive = false;
+    resetPendingSelect = true;
+
+    unsigned long tNow = millis();
+    resetGreetingAnimActive = true;
+    resetGreetingStartMs = tNow;
+    lastAnimTime = tNow;
     resetMenuScroll();
 
     savePet();
-    currentState = STATE_SELECT;
+    currentState = STATE_RESET_GREETING;
 }
-
 // 選好角色後啟動不可跳過的問候動畫
 inline void startPostSelectGreetingAnim(unsigned long now)
 {
@@ -213,7 +262,6 @@ static inline void drawGreetingPageLines(const char *const *lines, int lineCount
         canvas.print(txt);
     }
 }
-
 inline void renderResetGreetingCardsPage()
 {
     canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -239,7 +287,13 @@ inline void renderResetGreetingCardsPage()
     {
         startPostSelectGreetingAnim(now);
     }
-    unsigned long elapsed = now - resetGreetingStartMs;
+    unsigned long elapsed = (now >= resetGreetingStartMs) ? (now - resetGreetingStartMs) : 0;
+
+    if (elapsed >= RESET_ANIM_DURATION_MS)
+    {
+        resetGreetingAnimActive = false;
+        return;
+    }
 
     const int padX = 8;
     const int padY = 10;
