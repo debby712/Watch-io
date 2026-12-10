@@ -235,16 +235,19 @@ struct ShopCardEntry
     bool owned;
 };
 
-static const int SHOP_MAX_CARDS = WORKOUT_ITEM_COUNT + FOOD_ITEM_COUNT;
+static const int SHOP_MAX_CARDS = WORKOUT_ITEM_COUNT + FOOD_ITEM_COUNT + 4;
 
 // 商店清單：放入未擁有的全部 WORKOUT_ITEM_COUNT 種器材 + 全部 FOOD_ITEM_COUNT 種食物
 inline int buildShopEntries(ShopCardEntry entries[SHOP_MAX_CARDS])
 {
     int count = 0;
 
-    for (int wid = 1; wid < WORKOUT_ITEM_COUNT && count < SHOP_MAX_CARDS; ++wid)
+    for (int wid = 1; wid <= WORKOUT_ITEM_COUNT && count < SHOP_MAX_CARDS; ++wid)
     {
-        if (!hasItemInBag(wid))
+        bool owned = hasItemInBag(wid);
+        Serial.printf("[SHOP] wid=%d owned=%d name=%s cost=%d count=%d\n",
+                      wid, owned ? 1 : 0, getItemName(wid), getItemCost(wid), count);
+        if (!owned)
         {
             entries[count++] = {1, wid, getItemName(wid), getItemCost(wid), false};
         }
@@ -257,7 +260,6 @@ inline int buildShopEntries(ShopCardEntry entries[SHOP_MAX_CARDS])
 
     return count;
 }
-
 inline int getShopMaxScrollY(int totalItems)
 {
     return getCardGridMaxScrollY(totalItems);

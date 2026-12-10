@@ -1,8 +1,8 @@
 #pragma once
 #include <Arduino.h>
 
-static const int MAX_BAG_ITEMS = 4;
-static const int FOOD_COUNT = 8;
+static const int MAX_BAG_ITEMS = 8;
+static const int FOOD_COUNT = 12;
 static const int MAX_STAGE = 4;                                       // 0..4 共 5 個 Stage
 static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試：10 分鐘進化一個 Stage
 static const int STEROID_ITEM_ID = 99;
@@ -26,8 +26,8 @@ struct PetData
     int happiness = 80;
     int fatigue = 0; // 0..100 疲倦度
     int coins = 2000;
-    int bagItems[MAX_BAG_ITEMS] = {0, 0, 0, 0};
-    int foodQty[FOOD_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int bagItems[MAX_BAG_ITEMS] = {0};
+    int foodQty[FOOD_COUNT] = {0};
     int steroidQty = 0;   // 一次性使用道具 Steroid 數量
     int testQty = 0;      // 一次性使用道具 Test 數量
     int hairTonicQty = 0; // 一次性使用道具生髮水數量（放入 FEED 使用）
