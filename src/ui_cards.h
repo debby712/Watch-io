@@ -347,17 +347,18 @@ inline void drawSquareGridCard(int x, int y, int w, int h,
     }
 
     int titleW = (int)strlen(title) * 6;
-    canvas.setTextColor(mainTextCol);
+    canvas.setTextColor(TFT_BLACK);
+    canvas.setTextSize(1);
     canvas.setCursor(x + max(4, (w - titleW) / 2), cy + 74);
     canvas.print(title);
 
-    if (subText != nullptr && subText[0] != '\0')
-    {
-        int subW = (int)strlen(subText) * 6;
-        canvas.setTextColor(playBoughtAnim ? tft.color565(20, 130, 60) : subTextCol);
-        canvas.setCursor(x + max(4, (w - subW) / 2), cy + 88);
-        canvas.print(subText);
-    }
+    // if (subText != nullptr && subText[0] != '\0')
+    // {
+    //     int subW = (int)strlen(subText) * 6;
+    //     canvas.setTextColor(playBoughtAnim ? tft.color565(20, 130, 60) : subTextCol);
+    //     canvas.setCursor(x + max(4, (w - subW) / 2), cy + 88);
+    //     canvas.print(subText);
+    // }
 
     canvas.clearClipRect();
 }

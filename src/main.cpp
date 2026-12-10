@@ -563,78 +563,108 @@ void openSetTimePage()
   g_clockEdit.minute = 0;
   g_clockEdit.fieldIdx = 0;
 }
-
 void renderSetTimePage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  const char *labels[5] = {"YEAR", "MONTH", "DAY", "HOUR", "MIN"};
-  int vals[5] = {
-      g_clockEdit.year,
-      g_clockEdit.month,
-      g_clockEdit.day,
-      g_clockEdit.hour,
-      g_clockEdit.minute};
+  uint16_t cardBg = tft.color565(248, 250, 252);
+  uint16_t navyBorder = tft.color565(34, 76, 146);
+  uint16_t activeFill = tft.color565(34, 76, 146);
+  uint16_t softTint = tft.color565(226, 236, 248);
 
-  // 上方顯示目前選中欄位與數值
-  canvas.fillRoundRect(16, 18, 208, 56, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 18, 208, 56, 10, tft.color565(34, 76, 146));
+  // 1. 頂部預覽卡片：日期與時間分兩層，清楚不擁擠
+  canvas.fillRoundRect(16, 14, 208, 56, 10, cardBg);
+  canvas.drawRoundRect(16, 14, 208, 56, 10, navyBorder);
+
   canvas.setTextSize(1);
-  canvas.setTextColor(tft.color565(48, 92, 168));
-  canvas.setCursor(26, 26);
-  canvas.printf("FIELD: %s", labels[g_clockEdit.fieldIdx]);
+  canvas.setTextColor(navyBorder);
+  canvas.setCursor(26, 22);
+  canvas.printf("EDITING: %s",
+                (g_clockEdit.fieldIdx == 0) ? "YEAR" :
+                (g_clockEdit.fieldIdx == 1) ? "MONTH" :
+                (g_clockEdit.fieldIdx == 2) ? "DAY" :
+                (g_clockEdit.fieldIdx == 3) ? "HOUR" : "MINUTE");
 
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(26, 44);
-  canvas.printf("%04d-%02d-%02d %02d:%02d",
-                g_clockEdit.year, g_clockEdit.month, g_clockEdit.day,
-                g_clockEdit.hour, g_clockEdit.minute);
+  canvas.setCursor(26, 36);
+  canvas.printf("%04d-%02d-%02d", g_clockEdit.year, g_clockEdit.month, g_clockEdit.day);
+  canvas.setCursor(156, 36);
+  canvas.printf("%02d:%02d", g_clockEdit.hour, g_clockEdit.minute);
 
-  // 5 個欄位快速切換列（Y: 82..114）
-  for (int i = 0; i < 5; i++)
+  // 2. 日期欄位列（YEAR / MONTH / DAY）Y: 78..112
+  const char *dateLabels[3] = {"YEAR", "MONTH", "DAY"};
+  int dateVals[3] = {g_clockEdit.year, g_clockEdit.month, g_clockEdit.day};
+  for (int i = 0; i < 3; i++)
   {
-    int bx = 16 + i * 42;
-    bool sel = (i == g_clockEdit.fieldIdx);
-    canvas.fillRoundRect(bx, 82, 40, 32, 6, sel ? tft.color565(34, 76, 146) : tft.color565(248, 250, 252));
-    canvas.drawRoundRect(bx, 82, 40, 32, 6, sel ? TFT_CYAN : tft.color565(135, 178, 220));
+    int w = (i == 0) ? 74 : 64;
+    int x = (i == 0) ? 16 : (i == 1) ? 94 : 162;
+    bool sel = (g_clockEdit.fieldIdx == i);
+
+    canvas.fillRoundRect(x, 78, w, 34, 8, sel ? activeFill : cardBg);
+    canvas.drawRoundRect(x, 78, w, 34, 8, sel ? TFT_CYAN : navyBorder);
     canvas.setTextSize(1);
-    canvas.setTextColor(sel ? TFT_WHITE : TFT_BLACK);
-    canvas.setCursor(bx + 4, 88);
-    canvas.print(labels[i]);
-    canvas.setCursor(bx + 4, 100);
+    canvas.setTextColor(sel ? TFT_WHITE : navyBorder);
+    canvas.setCursor(x + 8, 83);
+    canvas.print(dateLabels[i]);
+
+    canvas.setTextColor(sel ? TFT_CYAN : TFT_BLACK);
+    canvas.setCursor(x + 8, 96);
     if (i == 0)
-      canvas.printf("%d", vals[i]);
+      canvas.printf("%04d", dateVals[i]);
     else
-      canvas.printf("%02d", vals[i]);
+      canvas.printf("%02d", dateVals[i]);
   }
 
-  // - / + 調整按鈕（Y: 126..170）
-  canvas.fillRoundRect(16, 126, 98, 44, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 126, 98, 44, 10, tft.color565(34, 76, 146));
-  canvas.setTextSize(2);
+  // 3. 時間欄位列（HOUR / MINUTE）Y: 118..152
+  const char *timeLabels[2] = {"HOUR", "MINUTE"};
+  int timeVals[2] = {g_clockEdit.hour, g_clockEdit.minute};
+  for (int i = 0; i < 2; i++)
+  {
+    int fieldIndex = 3 + i;
+    int x = 16 + i * 106;
+    int w = 102;
+    bool sel = (g_clockEdit.fieldIdx == fieldIndex);
+
+    canvas.fillRoundRect(x, 118, w, 34, 8, sel ? activeFill : cardBg);
+    canvas.drawRoundRect(x, 118, w, 34, 8, sel ? TFT_CYAN : navyBorder);
+    canvas.setTextSize(1);
+    canvas.setTextColor(sel ? TFT_WHITE : navyBorder);
+    canvas.setCursor(x + 10, 123);
+    canvas.print(timeLabels[i]);
+
+    canvas.setTextSize(2);
+    canvas.setTextColor(sel ? TFT_CYAN : TFT_BLACK);
+    canvas.setCursor(x + 52, 127);
+    canvas.printf("%02d", timeVals[i]);
+  }
+
+  // 4. 大顆 - / + 調整鍵 Y: 160..206
+  canvas.fillRoundRect(16, 160, 100, 46, 10, softTint);
+  canvas.drawRoundRect(16, 160, 100, 46, 10, navyBorder);
+  canvas.setTextSize(3);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(58, 140);
+  canvas.setCursor(56, 172);
   canvas.print("-");
 
-  canvas.fillRoundRect(126, 126, 98, 44, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(126, 126, 98, 44, 10, tft.color565(34, 76, 146));
-  canvas.setTextSize(2);
+  canvas.fillRoundRect(124, 160, 100, 46, 10, softTint);
+  canvas.drawRoundRect(124, 160, 100, 46, 10, navyBorder);
+  canvas.setTextSize(3);
   canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(168, 140);
+  canvas.setCursor(164, 172);
   canvas.print("+");
 
-  // SAVE 與 CANCEL 按鈕（Y: 184..226）
-  canvas.fillRoundRect(16, 184, 98, 42, 10, tft.color565(25, 145, 85));
+  // 5. 底部 SAVE / BACK 按鈕 Y: 216..256
+  canvas.fillRoundRect(16, 216, 100, 40, 10, tft.color565(25, 145, 85));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(40, 197);
+  canvas.setCursor(38, 229);
   canvas.print("SAVE");
 
-  canvas.fillRoundRect(126, 184, 98, 42, 10, tft.color565(140, 45, 55));
+  canvas.fillRoundRect(124, 216, 100, 40, 10, tft.color565(42, 54, 76));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
-  canvas.setCursor(146, 197);
+  canvas.setCursor(146, 229);
   canvas.print("BACK");
 
   canvas.setTextSize(1);
@@ -645,22 +675,35 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   if (!isNewPress)
     return;
 
-  if (ty >= 82 && ty <= 114 && tx >= 16 && tx <= 226)
+  // 日期列：YEAR (16..90), MONTH (94..158), DAY (162..226), Y: 78..112
+  if (ty >= 78 && ty <= 112)
   {
-    int idx = ((int)tx - 16) / 42;
-    if (idx >= 0 && idx < 5)
-    {
-      g_clockEdit.fieldIdx = idx;
-    }
+    if (tx >= 16 && tx <= 90)
+      g_clockEdit.fieldIdx = 0;
+    else if (tx >= 94 && tx <= 158)
+      g_clockEdit.fieldIdx = 1;
+    else if (tx >= 162 && tx <= 226)
+      g_clockEdit.fieldIdx = 2;
     return;
   }
 
-  int delta = 0;
-  if (ty >= 126 && ty <= 170)
+  // 時間列：HOUR (16..118), MINUTE (122..224), Y: 118..152
+  if (ty >= 118 && ty <= 152)
   {
-    if (tx >= 16 && tx <= 114)
+    if (tx >= 16 && tx <= 118)
+      g_clockEdit.fieldIdx = 3;
+    else if (tx >= 122 && tx <= 224)
+      g_clockEdit.fieldIdx = 4;
+    return;
+  }
+
+  // - / + 按鈕：Y: 160..206
+  int delta = 0;
+  if (ty >= 160 && ty <= 206)
+  {
+    if (tx >= 16 && tx <= 116)
       delta = -1;
-    else if (tx >= 126 && tx <= 224)
+    else if (tx >= 124 && tx <= 224)
       delta = 1;
   }
 
@@ -690,15 +733,16 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  if (ty >= 184 && ty <= 226)
+  // SAVE / BACK 按鈕：Y: 216..256
+  if (ty >= 216 && ty <= 256)
   {
-    if (tx >= 16 && tx <= 114)
+    if (tx >= 16 && tx <= 116)
     {
       applyAndSaveManualClock(g_clockEdit);
       currentState = STATE_SETTINGS;
       return;
     }
-    if (tx >= 126 && tx <= 224)
+    if (tx >= 124 && tx <= 224)
     {
       currentState = STATE_SETTINGS;
       return;
@@ -1859,41 +1903,25 @@ void renderSettingsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
-  canvas.fillRoundRect(16, 18, 208, 56, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 18, 208, 56, 10, tft.color565(34, 76, 146));
-  canvas.setTextSize(1);
-  canvas.setTextColor(TFT_BLACK);
-  canvas.setCursor(26, 28);
-  canvas.printf("%s", clockStatusMsg.c_str());
+  const int pillX = OUTER_PAD_X + 2;
+  const int pillW = 196;
+  const int pill1Y = MENU_LIST_TOP;
+  const int pill2Y = MENU_LIST_TOP + MENU_ITEM_STEP;
 
-  int hh = 12, mm = 0, ss = 0, day = 0;
-  readCurrentLocalTime(hh, mm, ss, day, millis());
-  canvas.setTextColor(tft.color565(22, 46, 104));
-  canvas.setCursor(26, 48);
-  canvas.printf("NOW %02d:%02d (%s)", hh, mm, (hh >= 7 && hh < 17) ? "MORNING" : "NIGHT");
+  // 1. Set Date & Time 從 MENU_LIST_TOP 開始畫
+  drawPillMenuCard(pillX, pill1Y, pillW, MENU_ITEM_H, "SET TIME");
 
-  canvas.fillRoundRect(16, 86, 208, 40, 10, tft.color565(248, 250, 252));
-  canvas.drawRoundRect(16, 86, 208, 40, 10, tft.color565(34, 76, 146));
-  canvas.setTextColor(TFT_BLACK);
-  canvas.setTextSize(1);
-  canvas.setCursor(44, 102);
-  canvas.print("SET DATE & TIME");
+  // 2. Reset Pet 接在下一格位置
+  const char *resetLabel = confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET";
+  drawPillMenuCard(pillX, pill2Y, pillW, MENU_ITEM_H, resetLabel);
 
-  uint16_t resetBg = confirmResetPet ? tft.color565(255, 225, 225) : tft.color565(248, 250, 252);
-  canvas.fillRoundRect(16, 138, 208, 40, 10, resetBg);
-  canvas.drawRoundRect(16, 138, 208, 40, 10, confirmResetPet ? TFT_RED : tft.color565(34, 76, 146));
-  canvas.setTextColor(confirmResetPet ? TFT_RED : TFT_BLACK);
-  canvas.setTextSize(1);
-  canvas.setCursor(confirmResetPet ? 64 : 84, 154);
-  canvas.print(confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET");
-
+  // 底部返回按鈕
   canvas.fillRoundRect(60, 216, 120, 38, 10, tft.color565(42, 54, 76));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
   canvas.setCursor(92, 227);
   canvas.print("BACK");
 }
-
 void renderUI()
 {
   if (currentState == STATE_RESET_GREETING)
@@ -2065,6 +2093,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   if (!isNewPress)
     return;
 
+  // BACK 按鈕
   if (ty >= 216 && ty <= 254 && tx >= 60 && tx <= 180)
   {
     confirmResetPet = false;
@@ -2073,7 +2102,13 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  if (ty >= 138 && ty <= 178 && tx >= 16 && tx <= 224)
+  const int pill1Top = MENU_LIST_TOP;
+  const int pill1Bot = MENU_LIST_TOP + MENU_ITEM_H + 3;
+  const int pill2Top = MENU_LIST_TOP + MENU_ITEM_STEP;
+  const int pill2Bot = pill2Top + MENU_ITEM_H + 3;
+
+  // 第 2 張：RESET PET
+  if ((int)ty >= pill2Top && (int)ty <= pill2Bot && tx >= 18 && tx <= 214)
   {
     if (!confirmResetPet)
     {
@@ -2088,16 +2123,15 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  if (ty >= 86 && ty <= 126 && tx >= 16 && tx <= 224)
+  // 第 1 張：SET DATE & TIME
+  if ((int)ty >= pill1Top && (int)ty <= pill1Bot && tx >= 18 && tx <= 214)
   {
-    // syncTimeByWiFi();
     restoreSavedClock();
     openSetTimePage();
-     currentState = STATE_SET_TIME;
+    currentState = STATE_SET_TIME;
     lastActivityTime = millis();
   }
 }
-
 void handleScrollableItemClick(int hitIdx)
 {
   if (currentState == STATE_ACTIONS)
