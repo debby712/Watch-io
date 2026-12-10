@@ -681,30 +681,18 @@ const char *getItemName(int itemId)
 {
   switch (itemId)
   {
-  case 1:
-    return "BELL";
-  case 2:
-    return "BALL";
-  case 3:
-    return "TEASER";
-  case 4:
-    return "WHEEL";
-  case 5:
-    return "DUMBELL";
-  case 6:
-    return "KETTLE";
-  case 7:
+  case WORKOUT_DUMBBELL:
+    return "DUMBBELL";
+  case WORKOUT_KETTLEBELL:
+    return "KETTLEBELL";
+  case WORKOUT_BARBELL:
     return "BARBELL";
-  case 8:
+  case WORKOUT_TREADMILL:
     return "TREADMILL";
-  case 9:
+  case WORKOUT_BENCH:
     return "BENCH";
-  case STEROID_ITEM_ID:
-    return "STEROID";
-  case TEST_ITEM_ID:
-    return "TEST";
-  case HAIR_TONIC_ITEM_ID:
-    return "TONIC";
+  case WORKOUT_HACK_SQUAT:
+    return "HACK SQUAT";
   default:
     return "NONE";
   }
@@ -714,55 +702,42 @@ int getItemCost(int itemId)
 {
   switch (itemId)
   {
-  case 1:
-    return 300;
-  case 2:
-    return 500;
-  case 3:
-    return 650;
-  case 4:
-    return 1000;
-  case 5:
-    return 600;
-  case 6:
-    return 800;
-  case 7:
-    return 1100;
-  case 8:
-    return 1400;
-  case 9:
-    return 1250;
-  default:
-    return 0;
+    {
+    case WORKOUT_DUMBBELL:
+      return 600;
+    case WORKOUT_KETTLEBELL:
+      return 800;
+    case WORKOUT_BARBELL:
+      return 1100;
+    case WORKOUT_TREADMILL:
+      return 1400;
+    case WORKOUT_BENCH:
+      return 1250;
+    case WORKOUT_HACK_SQUAT:
+      return 1500;
+    default:
+      return 0;
+    }
   }
 }
-
 int getWorkoutEvoGain(int itemId)
 {
   switch (itemId)
   {
-  case 0:
-    return 5;
-  case 1:
-    return 6;
-  case 2:
-    return 8;
-  case 5:
+  case WORKOUT_DUMBBELL:
     return 9;
-  case 3:
-    return 10;
-  case 6:
+  case WORKOUT_KETTLEBELL:
     return 12;
-  case 4:
-    return 14;
-  case 7:
+  case WORKOUT_BARBELL:
     return 16;
-  case 9:
-    return 18;
-  case 8:
+  case WORKOUT_TREADMILL:
     return 21;
+  case WORKOUT_BENCH:
+    return 18;
+  case WORKOUT_HACK_SQUAT:
+    return 24;
   default:
-    return 6;
+    return 0;
   }
 }
 
@@ -1942,7 +1917,7 @@ void handleScrollableItemClick(int hitIdx)
   }
   else if (currentState == STATE_FEED_SELECT)
   {
-    static const int MAX_FEED_CARDS = 4 + FOOD_ITEM_COUNT;
+    static const int MAX_FEED_CARDS = 4 + FOOD_ITEM_COUNT + 4;
     FeedGridEntry feedEntries[MAX_FEED_CARDS];
     int totalFeedCards = buildFeedGridEntries(feedEntries, MAX_FEED_CARDS);
     if (hitIdx < 0 || hitIdx >= totalFeedCards)
@@ -1992,14 +1967,29 @@ void handleScrollableItemClick(int hitIdx)
   {
     int bagIds[MAX_BAG_ITEMS];
     int bagCount = 0;
-    for (int i = 0; i < MAX_BAG_ITEMS; i++)
+    for (int i = 0; i < MAX_BAG_ITEMS && bagCount < MAX_BAG_ITEMS; i++)
     {
-      if (myPet.bagItems[i] > 0)
+      int id = myPet.bagItems[i];
+      if (id >= 1 && id <= WORKOUT_ITEM_COUNT &&
+          id != STEROID_ITEM_ID && id != HAIR_TONIC_ITEM_ID && id != TEST_ITEM_ID)
       {
-        bagIds[bagCount++] = myPet.bagItems[i];
+        bool exists = false;
+        for (int j = 0; j < bagCount; j++)
+        {
+          if (bagIds[j] == id)
+          {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists)
+        {
+          bagIds[bagCount++] = id;
+        }
       }
     }
-    if (hitIdx >= 0 && hitIdx < bagCount)
+
+     if (hitIdx >= 0 && hitIdx < bagCount)
     {
       resetMenuScroll();
       startPlayOrWorkout(bagIds[hitIdx]);

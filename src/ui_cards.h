@@ -145,25 +145,6 @@ extern const char *getFoodName(int foodId);
 extern int getFoodCost(int foodId);
 extern const char *getWorkoutName(int workoutId);
 
-// 依角色回傳專屬 4 種道具 ID
-inline void getRoleItemIds(int petType, int outIds[4])
-{
-    if (petType == 2)
-    {
-        outIds[0] = 5; // DUMBELL
-        outIds[1] = 6; // KETTLE
-        outIds[2] = 7; // BARBELL
-        outIds[3] = 8; // TREADMILL
-    }
-    else
-    {
-        outIds[0] = 1; // BELL
-        outIds[1] = 2; // BALL
-        outIds[2] = 3; // TEASER
-        outIds[3] = 4; // WHEEL
-    }
-}
-
 // Menu List 的 ItemCard（白底圓邊＋藍色 Shadow＋黑字，支援 greetingLineIdx 載入下降置中動畫）
 inline void drawPillMenuCard(int x, int y, int w, int h,
                              const char *title, const char *subText = nullptr,
@@ -254,21 +235,18 @@ struct ShopCardEntry
     bool owned;
 };
 
-static const int SHOP_MAX_CARDS = 4 + FOOD_ITEM_COUNT + 4;
+static const int SHOP_MAX_CARDS = WORKOUT_ITEM_COUNT + FOOD_ITEM_COUNT;
 
-// 商店清單：放入未擁有的專屬永久道具 + 全部 FOOD_ITEM_COUNT 種食物
+// 商店清單：放入未擁有的全部 WORKOUT_ITEM_COUNT 種器材 + 全部 FOOD_ITEM_COUNT 種食物
 inline int buildShopEntries(ShopCardEntry entries[SHOP_MAX_CARDS])
 {
     int count = 0;
 
-    int itemIds[4];
-    getRoleItemIds(myPet.type, itemIds);
-    for (int i = 0; i < 4 && count < SHOP_MAX_CARDS; ++i)
+    for (int wid = 1; wid < WORKOUT_ITEM_COUNT && count < SHOP_MAX_CARDS; ++wid)
     {
-        int id = itemIds[i];
-        if (!hasItemInBag(id))
+        if (!hasItemInBag(wid))
         {
-            entries[count++] = {1, id, getItemName(id), getItemCost(id), false};
+            entries[count++] = {1, wid, getItemName(wid), getItemCost(wid), false};
         }
     }
 
@@ -658,7 +636,7 @@ inline void renderPlayItemSelectPage()
     for (int i = 0; i < MAX_BAG_ITEMS; i++)
     {
         int id = myPet.bagItems[i];
-        if (id > 0 && id != STEROID_ITEM_ID && id != HAIR_TONIC_ITEM_ID && id != TEST_ITEM_ID)
+        if (id >= 1 && id != STEROID_ITEM_ID && id != HAIR_TONIC_ITEM_ID && id != TEST_ITEM_ID)
         {
             bagIds[bagCount++] = id;
         }

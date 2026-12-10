@@ -1394,40 +1394,19 @@ inline void drawBaseFood32(int cx, int cy, int itemId, int pxSize = 1)
 {
     drawFoodById32(cx, cy, itemId, pxSize);
 }
-// ==========================================
-// 道具 / 健身器材 8x8 像素圖示
-// ==========================================
-// const uint8_t BELL_PIXEL_8[8][8] = {
-//     {0, 0, 0, 1, 1, 0, 0, 0},
-//     {0, 0, 1, 2, 2, 1, 0, 0},
-//     {0, 1, 2, 2, 2, 2, 1, 0},
-//     {0, 1, 2, 3, 3, 2, 1, 0},
-//     {1, 2, 2, 2, 2, 2, 2, 1},
-//     {1, 1, 1, 1, 1, 1, 1, 1},
-//     {0, 0, 0, 1, 3, 0, 0, 0},
-//     {0, 0, 0, 0, 1, 0, 0, 0}};
 
-// const uint8_t BALL_PIXEL_8[8][8] = {
-//     {0, 0, 1, 1, 1, 1, 0, 0},
-//     {0, 1, 2, 3, 2, 2, 1, 0},
-//     {1, 2, 3, 2, 2, 2, 2, 1},
-//     {1, 2, 2, 2, 3, 2, 2, 1},
-//     {1, 2, 2, 3, 2, 2, 2, 1},
-//     {1, 2, 2, 2, 2, 2, 3, 1},
-//     {0, 1, 2, 2, 2, 3, 1, 0},
-//     {0, 0, 1, 1, 1, 1, 0, 0}};
 static const int WORKOUT_32_W = 32;
 static const int WORKOUT_32_H = 32;
 static const int WORKOUT_ITEM_COUNT = 6;
 
 enum WorkoutId : int
 {
-    WORKOUT_DUMBBELL = 0,
-    WORKOUT_KETTLEBELL = 1,
-    WORKOUT_BARBELL = 2,
-    WORKOUT_TREADMILL = 3,
-    WORKOUT_BENCH = 4,
-    WORKOUT_HACK_SQUAT = 5
+    WORKOUT_DUMBBELL = 1,
+    WORKOUT_KETTLEBELL = 2,
+    WORKOUT_BARBELL = 3,
+    WORKOUT_TREADMILL = 4,
+    WORKOUT_BENCH = 5,
+    WORKOUT_HACK_SQUAT = 6
 };
 
 const uint8_t WORKOUT32_DUMBBELL[32][32] = {
