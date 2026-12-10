@@ -141,7 +141,8 @@ enum ScreenState
   STATE_PLAY_ITEM_SELECT, // workout
   STATE_PET_INFO,
   STATE_SETTINGS,
-  STATE_VISIT
+  STATE_VISIT,
+  STATE_SET_TIME
 };
 ScreenState currentState = STATE_SELECT;
 
@@ -414,7 +415,296 @@ void syncTimeByWiFi()
 
   wifiSyncBusy = false;
 }
+// ==========================================
+// 4. 純本機日期/時間設定與 NVS 持久化（無 Wi-Fi / 無 BLE）
+// ==========================================
+struct ManualClockEdit
+{
+  int year = 2026;
+  int month = 12;
+  int day = 11;
+  int hour = 12;
+  int minute = 0;
+  int fieldIdx = 0; // 0:YEAR, 1:MONTH, 2:DAY, 3:HOUR, 4:MIN
+};
 
+static ManualClockEdit g_clockEdit;
+static String clockStatusMsg = "LOCAL CLOCK READY";
+
+static int getDaysInMonthLocal(int year, int month)
+{
+  if (month == 2)
+  {
+    bool leap = ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0));
+    return leap ? 29 : 28;
+  }
+  if (month == 4 || month == 6 || month == 9 || month == 11)
+    return 30;
+  return 31;
+}
+
+static void clampManualClockFields(ManualClockEdit &ed)
+{
+  ed.year = constrain(ed.year, 2024, 2099);
+  ed.month = constrain(ed.month, 1, 12);
+  int maxD = getDaysInMonthLocal(ed.year, ed.month);
+  ed.day = constrain(ed.day, 1, maxD);
+  ed.hour = constrain(ed.hour, 0, 23);
+  ed.minute = constrain(ed.minute, 0, 59);
+  ed.fieldIdx = (ed.fieldIdx % 5 + 5) % 5;
+}
+
+void saveClockEpochToNvs(time_t epochSec)
+{
+  if (epochSec <= 1700000000)
+    return;
+  Preferences p;
+  p.begin("watch_clock", false);
+  p.putBool("synced", true);
+  p.putULong64("epoch", (uint64_t)epochSec);
+  p.end();
+}
+
+void restoreSavedClock()
+{
+  setenv("TZ", "HKT-8", 1);
+  tzset();
+
+  Preferences p;
+  p.begin("watch_clock", true);
+  bool savedOk = p.getBool("synced", false);
+  uint64_t savedEpoch = p.getULong64("epoch", 0);
+  p.end();
+
+  if (savedOk && savedEpoch > 1700000000ULL)
+  {
+    struct timeval tv;
+    tv.tv_sec = (time_t)savedEpoch;
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
+    timeSynced = true;
+
+    struct tm tInfo;
+    localtime_r(&tv.tv_sec, &tInfo);
+    char buf[28];
+    snprintf(buf, sizeof(buf), "SAVED %02d:%02d", tInfo.tm_hour, tInfo.tm_min);
+    clockStatusMsg = String(buf);
+    markMainScreenDirty();
+  }
+  else
+  {
+    timeSynced = false;
+    clockStatusMsg = "NOT SET (DEFAULT)";
+  }
+}
+
+void applyAndSaveManualClock(const ManualClockEdit &ed)
+{
+  ManualClockEdit c = ed;
+  clampManualClockFields(c);
+
+  setenv("TZ", "HKT-8", 1);
+  tzset();
+
+  struct tm tmLocal = {0};
+  tmLocal.tm_year = c.year - 1900;
+  tmLocal.tm_mon = c.month - 1;
+  tmLocal.tm_mday = c.day;
+  tmLocal.tm_hour = c.hour;
+  tmLocal.tm_min = c.minute;
+  tmLocal.tm_sec = 0;
+  tmLocal.tm_isdst = 0;
+
+  time_t ep = mktime(&tmLocal);
+  if (ep <= 1700000000)
+    return;
+
+  struct timeval tv;
+  tv.tv_sec = ep;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
+
+  timeSynced = true;
+  saveClockEpochToNvs(ep);
+
+  char buf[28];
+  snprintf(buf, sizeof(buf), "SET %02d:%02d SAVED", c.hour, c.minute);
+  clockStatusMsg = String(buf);
+  markMainScreenDirty();
+}
+
+void openSetTimePage()
+{
+  int hh = 12, mm = 0, ss = 0, day = 11;
+  if (timeSynced)
+  {
+    time_t nowSec = time(nullptr);
+    struct tm tInfo;
+    if (localtime_r(&nowSec, &tInfo) != nullptr && tInfo.tm_year > (2020 - 1900))
+    {
+      g_clockEdit.year = tInfo.tm_year + 1900;
+      g_clockEdit.month = tInfo.tm_mon + 1;
+      g_clockEdit.day = tInfo.tm_mday;
+      g_clockEdit.hour = tInfo.tm_hour;
+      g_clockEdit.minute = tInfo.tm_min;
+      g_clockEdit.fieldIdx = 0;
+      clampManualClockFields(g_clockEdit);
+      return;
+    }
+  }
+  (void)hh;
+  (void)mm;
+  (void)ss;
+  (void)day;
+  g_clockEdit.year = 2026;
+  g_clockEdit.month = 12;
+  g_clockEdit.day = 11;
+  g_clockEdit.hour = 12;
+  g_clockEdit.minute = 0;
+  g_clockEdit.fieldIdx = 0;
+}
+
+void renderSetTimePage()
+{
+  canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
+
+  const char *labels[5] = {"YEAR", "MONTH", "DAY", "HOUR", "MIN"};
+  int vals[5] = {
+      g_clockEdit.year,
+      g_clockEdit.month,
+      g_clockEdit.day,
+      g_clockEdit.hour,
+      g_clockEdit.minute};
+
+  // 上方顯示目前選中欄位與數值
+  canvas.fillRoundRect(16, 18, 208, 56, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 18, 208, 56, 10, tft.color565(34, 76, 146));
+  canvas.setTextSize(1);
+  canvas.setTextColor(tft.color565(48, 92, 168));
+  canvas.setCursor(26, 26);
+  canvas.printf("FIELD: %s", labels[g_clockEdit.fieldIdx]);
+
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(26, 44);
+  canvas.printf("%04d-%02d-%02d %02d:%02d",
+                g_clockEdit.year, g_clockEdit.month, g_clockEdit.day,
+                g_clockEdit.hour, g_clockEdit.minute);
+
+  // 5 個欄位快速切換列（Y: 82..114）
+  for (int i = 0; i < 5; i++)
+  {
+    int bx = 16 + i * 42;
+    bool sel = (i == g_clockEdit.fieldIdx);
+    canvas.fillRoundRect(bx, 82, 40, 32, 6, sel ? tft.color565(34, 76, 146) : tft.color565(248, 250, 252));
+    canvas.drawRoundRect(bx, 82, 40, 32, 6, sel ? TFT_CYAN : tft.color565(135, 178, 220));
+    canvas.setTextSize(1);
+    canvas.setTextColor(sel ? TFT_WHITE : TFT_BLACK);
+    canvas.setCursor(bx + 4, 88);
+    canvas.print(labels[i]);
+    canvas.setCursor(bx + 4, 100);
+    if (i == 0)
+      canvas.printf("%d", vals[i]);
+    else
+      canvas.printf("%02d", vals[i]);
+  }
+
+  // - / + 調整按鈕（Y: 126..170）
+  canvas.fillRoundRect(16, 126, 98, 44, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(16, 126, 98, 44, 10, tft.color565(34, 76, 146));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(58, 140);
+  canvas.print("-");
+
+  canvas.fillRoundRect(126, 126, 98, 44, 10, tft.color565(248, 250, 252));
+  canvas.drawRoundRect(126, 126, 98, 44, 10, tft.color565(34, 76, 146));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_BLACK);
+  canvas.setCursor(168, 140);
+  canvas.print("+");
+
+  // SAVE 與 CANCEL 按鈕（Y: 184..226）
+  canvas.fillRoundRect(16, 184, 98, 42, 10, tft.color565(25, 145, 85));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(40, 197);
+  canvas.print("SAVE");
+
+  canvas.fillRoundRect(126, 184, 98, 42, 10, tft.color565(140, 45, 55));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(146, 197);
+  canvas.print("BACK");
+
+  canvas.setTextSize(1);
+}
+
+void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
+{
+  if (!isNewPress)
+    return;
+
+  if (ty >= 82 && ty <= 114 && tx >= 16 && tx <= 226)
+  {
+    int idx = ((int)tx - 16) / 42;
+    if (idx >= 0 && idx < 5)
+    {
+      g_clockEdit.fieldIdx = idx;
+    }
+    return;
+  }
+
+  int delta = 0;
+  if (ty >= 126 && ty <= 170)
+  {
+    if (tx >= 16 && tx <= 114)
+      delta = -1;
+    else if (tx >= 126 && tx <= 224)
+      delta = 1;
+  }
+
+  if (delta != 0)
+  {
+    switch (g_clockEdit.fieldIdx)
+    {
+    case 0:
+      g_clockEdit.year += delta;
+      break;
+    case 1:
+      g_clockEdit.month += delta;
+      break;
+    case 2:
+      g_clockEdit.day += delta;
+      break;
+    case 3:
+      g_clockEdit.hour += delta;
+      break;
+    case 4:
+      g_clockEdit.minute += delta;
+      break;
+    default:
+      break;
+    }
+    clampManualClockFields(g_clockEdit);
+    return;
+  }
+
+  if (ty >= 184 && ty <= 226)
+  {
+    if (tx >= 16 && tx <= 114)
+    {
+      applyAndSaveManualClock(g_clockEdit);
+      currentState = STATE_SETTINGS;
+      return;
+    }
+    if (tx >= 126 && tx <= 224)
+    {
+      currentState = STATE_SETTINGS;
+      return;
+    }
+  }
+}
 // ==========================================
 // 5. 錶面與主畫面渲染
 // ==========================================
@@ -1073,6 +1363,7 @@ void savePet()
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
+  if (timeSynced) saveClockEpochToNvs(time(nullptr));
 }
 
 void loadPet()
@@ -1573,7 +1864,7 @@ void renderSettingsPage()
   canvas.setTextSize(1);
   canvas.setTextColor(TFT_BLACK);
   canvas.setCursor(26, 28);
-  canvas.printf("%s", wifiStatusMsg.c_str());
+  canvas.printf("%s", clockStatusMsg.c_str());
 
   int hh = 12, mm = 0, ss = 0, day = 0;
   readCurrentLocalTime(hh, mm, ss, day, millis());
@@ -1586,7 +1877,7 @@ void renderSettingsPage()
   canvas.setTextColor(TFT_BLACK);
   canvas.setTextSize(1);
   canvas.setCursor(44, 102);
-  canvas.print("SYNC WIFI TIME (UTC+8)");
+  canvas.print("SET DATE & TIME");
 
   uint16_t resetBg = confirmResetPet ? tft.color565(255, 225, 225) : tft.color565(248, 250, 252);
   canvas.fillRoundRect(16, 138, 208, 40, 10, resetBg);
@@ -1696,6 +1987,13 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
+    if (currentState == STATE_SET_TIME)
+  {
+    renderSetTimePage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+
 
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
 
@@ -1792,7 +2090,10 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   if (ty >= 86 && ty <= 126 && tx >= 16 && tx <= 224)
   {
-    syncTimeByWiFi();
+    // syncTimeByWiFi();
+    restoreSavedClock();
+    openSetTimePage();
+     currentState = STATE_SET_TIME;
     lastActivityTime = millis();
   }
 }
@@ -2245,6 +2546,10 @@ void handleTouch()
       {
         handleSettingsTouch(tx, ty, true);
       }
+       else if (currentState == STATE_SET_TIME)
+      {
+handleSetTimeTouch(tx, ty, true);
+      }
       else if (currentState == STATE_VISIT)
       {
         if (ty > 215)
@@ -2387,7 +2692,7 @@ void setup()
   lastHappyDecayTime = t0;
   lastFatigueUpdateTime = t0;
 
-  syncTimeByWiFi();
+  restoreSavedClock();
   lastActivityTime = millis();
 }
 
