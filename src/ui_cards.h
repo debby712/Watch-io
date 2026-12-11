@@ -352,13 +352,13 @@ inline void drawSquareGridCard(int x, int y, int w, int h,
     canvas.setCursor(x + max(4, (w - titleW) / 2), cy + 74);
     canvas.print(title);
 
-    // if (subText != nullptr && subText[0] != '\0')
-    // {
-    //     int subW = (int)strlen(subText) * 6;
-    //     canvas.setTextColor(playBoughtAnim ? tft.color565(20, 130, 60) : subTextCol);
-    //     canvas.setCursor(x + max(4, (w - subW) / 2), cy + 88);
-    //     canvas.print(subText);
-    // }
+    int clipTop = max(cy + 2, GRID_LIST_TOP);
+    int clipBot = min(cy + h + shadowDy, GRID_LIST_BOTTOM);
+    if (clipBot <= clipTop)
+    {
+        return;
+    }
+    canvas.setClipRect(x + 2, clipTop, w - 4, clipBot - clipTop);
 
     canvas.clearClipRect();
 }
@@ -620,6 +620,12 @@ inline void renderFeedSelectPage()
             }
         }
         canvas.clearClipRect();
+
+        // 蓋回頂部 0..GRID_LIST_TOP 背景，防止卡片往上捲出頂界
+        canvas.setClipRect(0, 0, 240, GRID_LIST_TOP);
+        canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
+        canvas.clearClipRect();
+
         drawGridScrollBar(totalListCount);
     }
 
@@ -675,8 +681,13 @@ inline void renderPlayItemSelectPage()
                                getWorkoutName(id), subBuf, nullptr,
                                true, false, animFrame);
         }
-
         canvas.clearClipRect();
+
+        // 蓋回頂部 0..GRID_LIST_TOP 背景，防止卡片往上捲出頂界
+        canvas.setClipRect(0, 0, 240, GRID_LIST_TOP);
+        canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
+        canvas.clearClipRect();
+
         drawGridScrollBar(bagCount);
     }
 
