@@ -235,34 +235,6 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
 
     if (itemId == 1)
     {
-        int swingX = (frame % 2 == 0) ? -7 : 7;
-        int swingY = (frame % 2 == 0) ? -3 : 3;
-        drawWorkoutById32(cx + 64 + swingX, cy - 20 + swingY, 1, 3);
-        canvas.fillRect(cx + 74, cy - 38 - (frame * 3), 5, 5, TFT_YELLOW);
-    }
-    else if (itemId == 2)
-    {
-        int ballX = cx + 66 - (frame % 3) * 5;
-        int ballY = cy + 24 - ((frame % 2 == 0) ? 18 : 0);
-        drawWorkoutById32(ballX, ballY, 2, 3);
-    }
-    else if (itemId == 3)
-    {
-        int waveX = (frame % 2 == 0) ? -10 : 10;
-        int waveY = -28 - ((frame % 2) * 7);
-        drawWorkoutById32(cx + 60 + waveX, cy + waveY, 3, 3);
-        drawPixelHeart8(cx - 64, cy - 48 - (frame * 3), 2, TFT_PINK, TFT_WHITE);
-    }
-    else if (itemId == 4)
-    {
-        int beltY = cy + 52;
-        canvas.fillRoundRect(cx - 56, beltY, 112, 9, 3, canvas.color565(90, 100, 120));
-        int offset = (frame * 16) % 82;
-        canvas.fillRect(cx - 46 + offset, beltY + 3, 12, 3, TFT_CYAN);
-        drawWorkoutById32(cx + 68, cy - 12 + ((frame % 2 == 0) ? -5 : 5), 4, 3);
-    }
-    else if (itemId == 5)
-    {
         bool pressingUp = (frame % 2 == 1);
         int leftDbX = cx - 44;
         int rightDbX = cx + 44;
@@ -279,14 +251,14 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
             canvas.drawLine(rightDbX + 18, dbY + 4, rightDbX + 25, dbY + 4, TFT_YELLOW);
         }
     }
-    else if (itemId == 6)
+    else if (itemId == 2)
     {
         int swingX = (frame == 1) ? -22 : (frame == 3) ? 22
                                                        : ((frame % 2 == 0) ? -14 : 14);
         int swingY = (frame % 2 == 1) ? -34 : -14;
         drawWorkoutById32(cx + swingX, cy + swingY, 6, 3);
     }
-    else if (itemId == 7)
+    else if (itemId == 3)
     {
         bool pressingUp = (frame % 2 == 1);
         int barY = pressingUp ? (cy - 56) : (cy - 26);
@@ -318,14 +290,14 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
             canvas.drawLine(cx + 68, barY - 10, cx + 75, barY - 16, TFT_YELLOW);
         }
     }
-    else if (itemId == 8)
+    else if (itemId == 4)
     {
         int beltY = cy + 52;
         canvas.fillRoundRect(cx - 56, beltY, 112, 9, 3, canvas.color565(90, 100, 120));
         int offset = (frame * 16) % 82;
         canvas.fillRect(cx - 46 + offset, beltY + 3, 12, 3, TFT_CYAN);
     }
-    else if (itemId == 9)
+    else if (itemId == 5)
     {
         bool pressingUp = (frame % 2 == 1);
         int barY = pressingUp ? (cy - 54) : (cy - 24);
@@ -362,6 +334,58 @@ inline void drawItemInteractionAnimation(int cx, int cy, int itemId, int frame, 
         {
             canvas.drawLine(cx - 64, barY - 8, cx - 71, barY - 14, TFT_YELLOW);
             canvas.drawLine(cx + 64, barY - 8, cx + 71, barY - 14, TFT_YELLOW);
+        }
+    }
+   else if (itemId == 6)
+    {
+        // 偶數/奇數影格模擬向下蹲與向上推起
+        bool drivingUp = (frame % 2 == 1);
+        int sledOffsetY = drivingUp ? -14 : 10;
+
+        uint16_t railCol = canvas.color565(130, 142, 158);
+        uint16_t railDark = canvas.color565(46, 52, 62);
+        uint16_t padCol = canvas.color565(42, 48, 58);
+        uint16_t padTrim = canvas.color565(224, 76, 64);
+        uint16_t plateRed = canvas.color565(224, 58, 52);
+        uint16_t plateDark = canvas.color565(36, 40, 48);
+
+        // 1. 底部踏板與傾斜滑軌支架
+        int footY = cy + 48;
+        canvas.fillRoundRect(cx - 46, footY, 92, 10, 3, padCol);
+        canvas.drawRoundRect(cx - 46, footY, 92, 10, 3, railDark);
+        canvas.fillRect(cx - 42, footY + 2, 84, 2, padTrim);
+
+        // 左右傾斜滑軌（由左上往右下斜向延伸至踏板）
+        canvas.drawLine(cx - 32, cy - 58, cx - 18, footY, railDark);
+        canvas.drawLine(cx - 30, cy - 58, cx - 16, footY, railCol);
+        canvas.drawLine(cx + 30, cy - 58, cx + 16, footY, railDark);
+        canvas.drawLine(cx + 32, cy - 58, cx + 18, footY, railCol);
+
+        // 2. 隨蹲舉起伏的肩墊與兩側槓片
+        int carriageY = cy - 18 + sledOffsetY;
+        int carriageXShift = drivingUp ? -4 : 2;
+
+        // 兩側槓片組
+        canvas.fillRoundRect(cx - 44 + carriageXShift, carriageY - 10, 7, 24, 2, plateRed);
+        canvas.drawRoundRect(cx - 44 + carriageXShift, carriageY - 10, 7, 24, 2, railDark);
+        canvas.fillRoundRect(cx - 50 + carriageXShift, carriageY - 7, 5, 18, 2, plateDark);
+
+        canvas.fillRoundRect(cx + 37 + carriageXShift, carriageY - 10, 7, 24, 2, plateRed);
+        canvas.drawRoundRect(cx + 37 + carriageXShift, carriageY - 10, 7, 24, 2, railDark);
+        canvas.fillRoundRect(cx + 45 + carriageXShift, carriageY - 7, 5, 18, 2, plateDark);
+
+        // 橫桿與左右肩墊
+        canvas.fillRect(cx - 36 + carriageXShift, carriageY, 72, 5, railCol);
+        canvas.fillRoundRect(cx - 34 + carriageXShift, carriageY - 6, 22, 10, 3, padCol);
+        canvas.drawRoundRect(cx - 34 + carriageXShift, carriageY - 6, 22, 10, 3, padTrim);
+        canvas.fillRoundRect(cx + 12 + carriageXShift, carriageY - 6, 22, 10, 3, padCol);
+        canvas.drawRoundRect(cx + 12 + carriageXShift, carriageY - 6, 22, 10, 3, padTrim);
+
+        // 3. 推起瞬間的發力提示線
+        if (drivingUp)
+        {
+            canvas.drawLine(cx - 56, carriageY - 4, cx - 63, carriageY - 10, TFT_YELLOW);
+            canvas.drawLine(cx + 56, carriageY - 4, cx + 63, carriageY - 10, TFT_YELLOW);
         }
     }
 }

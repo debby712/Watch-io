@@ -142,7 +142,8 @@ enum ScreenState
   STATE_PET_INFO,
   STATE_SETTINGS,
   STATE_VISIT,
-  STATE_SET_TIME
+  STATE_SET_TIME,
+  STATE_DEAD
 };
 ScreenState currentState = STATE_SELECT;
 
@@ -305,6 +306,7 @@ void renderActionsPage();
 void renderEarnSelectPage();
 void renderPetInfoPage();
 void renderSettingsPage();
+void renderDeadPage();
 void renderUI();
 void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress);
 void handleScrollableItemClick(int hitIdx);
@@ -415,8 +417,9 @@ void syncTimeByWiFi()
 
   wifiSyncBusy = false;
 }
+
 // ==========================================
-// 4. 純本機日期/時間設定與 NVS 持久化（無 Wi-Fi / 無 BLE）
+// 4b. 純本機日期/時間設定與 NVS 持久化
 // ==========================================
 struct ManualClockEdit
 {
@@ -563,6 +566,7 @@ void openSetTimePage()
   g_clockEdit.minute = 0;
   g_clockEdit.fieldIdx = 0;
 }
+
 void renderSetTimePage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -572,7 +576,6 @@ void renderSetTimePage()
   uint16_t activeFill = tft.color565(34, 76, 146);
   uint16_t softTint = tft.color565(226, 236, 248);
 
-  // 1. 頂部預覽卡片：日期與時間分兩層，清楚不擁擠
   canvas.fillRoundRect(16, 14, 208, 56, 10, cardBg);
   canvas.drawRoundRect(16, 14, 208, 56, 10, navyBorder);
 
@@ -592,7 +595,6 @@ void renderSetTimePage()
   canvas.setCursor(156, 36);
   canvas.printf("%02d:%02d", g_clockEdit.hour, g_clockEdit.minute);
 
-  // 2. 日期欄位列（YEAR / MONTH / DAY）Y: 78..112
   const char *dateLabels[3] = {"YEAR", "MONTH", "DAY"};
   int dateVals[3] = {g_clockEdit.year, g_clockEdit.month, g_clockEdit.day};
   for (int i = 0; i < 3; i++)
@@ -616,7 +618,6 @@ void renderSetTimePage()
       canvas.printf("%02d", dateVals[i]);
   }
 
-  // 3. 時間欄位列（HOUR / MINUTE）Y: 118..152
   const char *timeLabels[2] = {"HOUR", "MINUTE"};
   int timeVals[2] = {g_clockEdit.hour, g_clockEdit.minute};
   for (int i = 0; i < 2; i++)
@@ -639,7 +640,6 @@ void renderSetTimePage()
     canvas.printf("%02d", timeVals[i]);
   }
 
-  // 4. 大顆 - / + 調整鍵 Y: 160..206
   canvas.fillRoundRect(16, 160, 100, 46, 10, softTint);
   canvas.drawRoundRect(16, 160, 100, 46, 10, navyBorder);
   canvas.setTextSize(3);
@@ -654,7 +654,6 @@ void renderSetTimePage()
   canvas.setCursor(164, 172);
   canvas.print("+");
 
-  // 5. 底部 SAVE / BACK 按鈕 Y: 216..256
   canvas.fillRoundRect(16, 216, 100, 40, 10, tft.color565(25, 145, 85));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
@@ -675,7 +674,6 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   if (!isNewPress)
     return;
 
-  // 日期列：YEAR (16..90), MONTH (94..158), DAY (162..226), Y: 78..112
   if (ty >= 78 && ty <= 112)
   {
     if (tx >= 16 && tx <= 90)
@@ -687,7 +685,6 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  // 時間列：HOUR (16..118), MINUTE (122..224), Y: 118..152
   if (ty >= 118 && ty <= 152)
   {
     if (tx >= 16 && tx <= 118)
@@ -697,7 +694,6 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  // - / + 按鈕：Y: 160..206
   int delta = 0;
   if (ty >= 160 && ty <= 206)
   {
@@ -733,7 +729,6 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     return;
   }
 
-  // SAVE / BACK 按鈕：Y: 216..256
   if (ty >= 216 && ty <= 256)
   {
     if (tx >= 16 && tx <= 116)
@@ -749,6 +744,7 @@ void handleSetTimeTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     }
   }
 }
+
 // ==========================================
 // 5. 錶面與主畫面渲染
 // ==========================================
@@ -1036,24 +1032,23 @@ int getItemCost(int itemId)
 {
   switch (itemId)
   {
-    {
-    case WORKOUT_DUMBBELL:
-      return 600;
-    case WORKOUT_KETTLEBELL:
-      return 800;
-    case WORKOUT_BARBELL:
-      return 1100;
-    case WORKOUT_TREADMILL:
-      return 1400;
-    case WORKOUT_BENCH:
-      return 1250;
-    case WORKOUT_HACK_SQUAT:
-      return 1500;
-    default:
-      return 0;
-    }
+  case WORKOUT_DUMBBELL:
+    return 600;
+  case WORKOUT_KETTLEBELL:
+    return 800;
+  case WORKOUT_BARBELL:
+    return 1100;
+  case WORKOUT_TREADMILL:
+    return 1400;
+  case WORKOUT_BENCH:
+    return 1250;
+  case WORKOUT_HACK_SQUAT:
+    return 1500;
+  default:
+    return 0;
   }
 }
+
 int getWorkoutEvoGain(int itemId)
 {
   switch (itemId)
@@ -1176,7 +1171,7 @@ bool useHairTonicItem()
   currentState = STATE_MAIN;
   return true;
 }
-// 依器材 ID 取得顯示名稱（與 getFoodName 風格對齊）
+
 inline const char *getWorkoutName(int workoutId)
 {
   switch (workoutId)
@@ -1197,11 +1192,11 @@ inline const char *getWorkoutName(int workoutId)
     return "NONE";
   }
 }
+
 const char *getFoodName(int foodId)
 {
   switch (foodId)
   {
-
   case FOOD_SALMON:
     return "SALMON";
   case FOOD_MILK:
@@ -1235,7 +1230,6 @@ int getFoodCost(int foodId)
 {
   switch (foodId)
   {
-
   case FOOD_SALMON:
     return 280;
   case FOOD_MILK:
@@ -1269,7 +1263,6 @@ int getFoodHungerGain(int foodId)
 {
   switch (foodId)
   {
-
   case FOOD_SALMON:
     return 30;
   case FOOD_MILK:
@@ -1303,7 +1296,6 @@ int getFoodHappyGain(int foodId)
 {
   switch (foodId)
   {
-
   case FOOD_SALMON:
     return 12;
   case FOOD_MILK:
@@ -1335,6 +1327,8 @@ int getFoodHappyGain(int foodId)
 
 void startPlayOrWorkout(int itemId)
 {
+  if (myPet.isDead)
+    return;
   activePlayItem = itemId;
   myPet.happiness = min(100, myPet.happiness + (itemId > 0 ? 20 : 15));
   myPet.hunger = max(0, myPet.hunger - (itemId > 0 ? 8 : 5));
@@ -1354,12 +1348,18 @@ void startPlayOrWorkout(int itemId)
 
 void startNapAction()
 {
+  if (myPet.isDead)
+    return;
   unsigned long now = millis();
   activePlayItem = 0;
   startNapSession(now);
   myPet.fatigue = max(0, myPet.fatigue - 35);
   myPet.happiness = min(100, myPet.happiness + 6);
   myPet.hunger = max(0, myPet.hunger - 4);
+  if (myPet.fatigue < EXHAUST_FATIGUE_THRESHOLD)
+  {
+    resetSurvivalTimers(false, true);
+  }
   currentAction = "NAP";
   actionEndTime = now + NAP_DURATION_MS;
   lastAnimTime = now;
@@ -1370,7 +1370,6 @@ void startNapAction()
   currentState = STATE_MAIN;
 }
 
-// 15 分鐘內觸發 Weak Mon 喚醒時：仍維持 Napping Animation 與倒數
 void triggerWeakMonWake()
 {
   unsigned long now = millis();
@@ -1404,10 +1403,15 @@ void savePet()
   prefs.putInt("testQty", myPet.testQty);
   prefs.putInt("tonicQty", myPet.hairTonicQty);
   prefs.putInt("hairStage", myPet.hairStage);
+  prefs.putBool("dead", myPet.isDead);
+  prefs.putInt("deathRsn", myPet.deathReason);
+  prefs.putULong("starveMs", myPet.starveAccumMs);
+  prefs.putULong("exhaustMs", myPet.exhaustAccumMs);
   prefs.putBytes("bag", myPet.bagItems, sizeof(myPet.bagItems));
   prefs.putBytes("foods", myPet.foodQty, sizeof(myPet.foodQty));
   prefs.end();
-  if (timeSynced) saveClockEpochToNvs(time(nullptr));
+  if (timeSynced)
+    saveClockEpochToNvs(time(nullptr));
 }
 
 void loadPet()
@@ -1422,6 +1426,7 @@ void loadPet()
     myPet.evoPoints = max(0, prefs.getInt("evoPts", 0));
     String n = prefs.getString("name", "MOCHI");
     strncpy(myPet.name, n.c_str(), sizeof(myPet.name));
+    myPet.name[sizeof(myPet.name) - 1] = '\0';
     myPet.hunger = prefs.getInt("hunger", 80);
     myPet.happiness = prefs.getInt("happy", 80);
     myPet.fatigue = constrain(prefs.getInt("fatigue", 0), 0, 100);
@@ -1430,6 +1435,10 @@ void loadPet()
     myPet.testQty = max(0, prefs.getInt("testQty", 0));
     myPet.hairTonicQty = max(0, prefs.getInt("tonicQty", 0));
     myPet.hairStage = constrain(prefs.getInt("hairStage", HAIR_STAGE_FULL), HAIR_STAGE_FULL, MAX_HAIR_STAGE);
+    myPet.isDead = prefs.getBool("dead", false);
+    myPet.deathReason = prefs.getInt("deathRsn", DEATH_NONE);
+    myPet.starveAccumMs = prefs.getULong("starveMs", 0);
+    myPet.exhaustAccumMs = prefs.getULong("exhaustMs", 0);
 
     memset(myPet.bagItems, 0, sizeof(myPet.bagItems));
     if (prefs.isKey("bag"))
@@ -1459,7 +1468,7 @@ void loadPet()
     }
 
     markMainScreenDirty();
-    currentState = STATE_MAIN;
+    currentState = myPet.isDead ? STATE_DEAD : STATE_MAIN;
   }
   prefs.end();
 }
@@ -1498,6 +1507,11 @@ void wakeUpFromSleep()
   wakeIgnoreTouchUntil = now + 350;
   tft.setBrightness(200);
   lastLvTickTime = now;
+  if (myPet.isDead)
+  {
+    currentState = STATE_DEAD;
+    return;
+  }
   if (isNappingActive(now))
   {
     currentAction = "NAP";
@@ -1546,6 +1560,7 @@ void drawBottomNavButtons(bool showLeft, const char *leftLabel, bool showRight, 
     canvas.print(rightLabel);
   }
 }
+
 bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
 {
   if ((int)ty < NAV_BTN_Y || (int)ty > NAV_BTN_Y + NAV_BTN_H)
@@ -1572,12 +1587,6 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
   }
   else if (currentState == STATE_MAIN)
   {
-    // if (hitLeft)
-    // {
-    //   currentState = STATE_LV_UI;
-    //   petDistance = 0;
-    //   return true;
-    // }
     if (hitRight)
     {
       currentState = STATE_STATS;
@@ -1608,13 +1617,6 @@ bool handleBottomNavTouch(uint16_t tx, uint16_t ty)
       currentState = STATE_STATS;
       return true;
     }
-    // if (hitRight)
-    // {
-    //   resetMenuScroll();
-    //   markMainScreenDirty();
-    //   currentState = STATE_MAIN;
-    //   return true;
-    // }
   }
 
   return false;
@@ -1859,6 +1861,7 @@ void renderEarnSelectPage()
   canvas.setCursor(92, 235);
   canvas.print("BACK");
 }
+
 void renderPetInfoPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -1899,6 +1902,7 @@ void renderPetInfoPage()
   canvas.print("BACK");
   canvas.setTextSize(1);
 }
+
 void renderSettingsPage()
 {
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
@@ -1908,34 +1912,68 @@ void renderSettingsPage()
   const int pill1Y = MENU_LIST_TOP;
   const int pill2Y = MENU_LIST_TOP + MENU_ITEM_STEP;
 
-  // 1. Set Date & Time 從 MENU_LIST_TOP 開始畫
   drawPillMenuCard(pillX, pill1Y, pillW, MENU_ITEM_H, "SET TIME");
 
-  // 2. Reset Pet 接在下一格位置
   const char *resetLabel = confirmResetPet ? "SURE? TAP AGAIN" : "RESET PET";
   drawPillMenuCard(pillX, pill2Y, pillW, MENU_ITEM_H, resetLabel);
 
-  // 底部返回按鈕
   canvas.fillRoundRect(60, 216, 120, 38, 10, tft.color565(42, 54, 76));
   canvas.setTextSize(2);
   canvas.setTextColor(TFT_WHITE);
   canvas.setCursor(92, 227);
   canvas.print("BACK");
 }
+
+void renderDeadPage()
+{
+  canvas.pushImage(0, 0, 240, 280, bgNight240x280);
+
+  canvas.fillRoundRect(18, 48, 204, 136, 14, tft.color565(24, 28, 38));
+  canvas.drawRoundRect(18, 48, 204, 136, 14, tft.color565(215, 65, 75));
+
+  const char *headText = (myPet.deathReason == DEATH_EXHAUSTED) ? "BURNED OUT" : "STARVED OUT";
+  const char *subText = (myPet.deathReason == DEATH_EXHAUSTED)
+                            ? "No rest at Stage 0."
+                            : "No food at Stage 0.";
+
+  canvas.setTextSize(2);
+  canvas.setTextColor(tft.color565(245, 95, 105));
+  canvas.setCursor(38, 68);
+  canvas.print(headText);
+
+  canvas.setTextSize(1);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(32, 106);
+  canvas.printf("Name: %s", myPet.name);
+  canvas.setCursor(32, 124);
+  canvas.print(subText);
+  canvas.setCursor(32, 142);
+  canvas.print("Tap NEW PET to start over.");
+
+  canvas.fillRoundRect(44, 204, 152, 42, 10, tft.color565(140, 45, 55));
+  canvas.setTextSize(2);
+  canvas.setTextColor(TFT_WHITE);
+  canvas.setCursor(66, 217);
+  canvas.print("NEW PET");
+  canvas.setTextSize(1);
+}
+
 void renderUI()
 {
+  if (myPet.isDead || currentState == STATE_DEAD)
+  {
+    currentState = STATE_DEAD;
+    renderDeadPage();
+    canvas.pushSprite(0, 0);
+    return;
+  }
+
   if (currentState == STATE_RESET_GREETING)
   {
     renderResetGreetingCardsPage();
     canvas.pushSprite(0, 0);
     return;
   }
-
-  // if (currentState == STATE_LV_UI)
-  // {
-  //   renderWatchFacePage();
-  //   return;
-  // }
 
   if (currentState == STATE_MAIN)
   {
@@ -2015,20 +2053,14 @@ void renderUI()
     canvas.pushSprite(0, 0);
     return;
   }
-    if (currentState == STATE_SET_TIME)
+  if (currentState == STATE_SET_TIME)
   {
     renderSetTimePage();
     canvas.pushSprite(0, 0);
     return;
   }
 
-
   canvas.pushImage(0, 0, 240, 280, bgMenu240x280);
-
-  // if (currentState == STATE_SELECT)
-  // {
-  //   currentState = STATE_RESET_GREETING;
-  // }
 
   if (currentState == STATE_RENAME)
   {
@@ -2093,7 +2125,6 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   if (!isNewPress)
     return;
 
-  // BACK 按鈕
   if (ty >= 216 && ty <= 254 && tx >= 60 && tx <= 180)
   {
     confirmResetPet = false;
@@ -2107,7 +2138,6 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
   const int pill2Top = MENU_LIST_TOP + MENU_ITEM_STEP;
   const int pill2Bot = pill2Top + MENU_ITEM_H + 3;
 
-  // 第 2 張：RESET PET
   if ((int)ty >= pill2Top && (int)ty <= pill2Bot && tx >= 18 && tx <= 214)
   {
     if (!confirmResetPet)
@@ -2123,7 +2153,6 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
 
   confirmResetPet = false;
 
-  // 第 1 張：SET DATE & TIME
   if ((int)ty >= pill1Top && (int)ty <= pill1Bot && tx >= 18 && tx <= 214)
   {
     restoreSavedClock();
@@ -2132,6 +2161,7 @@ void handleSettingsTouch(uint16_t tx, uint16_t ty, bool isNewPress)
     lastActivityTime = millis();
   }
 }
+
 void handleScrollableItemClick(int hitIdx)
 {
   if (currentState == STATE_ACTIONS)
@@ -2287,6 +2317,10 @@ void handleScrollableItemClick(int hitIdx)
         selectedFoodType = fid;
         myPet.hunger = min(100, myPet.hunger + getFoodHungerGain(fid));
         myPet.happiness = min(100, myPet.happiness + getFoodHappyGain(fid));
+        if (myPet.hunger > STARVE_HUNGER_THRESHOLD)
+        {
+          resetSurvivalTimers(true, false);
+        }
         currentAction = "EAT";
         actionEndTime = millis() + 3000;
         lastAnimTime = millis();
@@ -2324,7 +2358,7 @@ void handleScrollableItemClick(int hitIdx)
       }
     }
 
-     if (hitIdx >= 0 && hitIdx < bagCount)
+    if (hitIdx >= 0 && hitIdx < bagCount)
     {
       resetMenuScroll();
       startPlayOrWorkout(bagIds[hitIdx]);
@@ -2341,6 +2375,22 @@ void handleTouch()
 {
   uint16_t tx, ty;
   bool touching = tft.getTouch(&tx, &ty);
+
+  if (myPet.isDead || currentState == STATE_DEAD)
+  {
+    currentState = STATE_DEAD;
+    if (touching && !wasTouching && ty >= 204 && ty <= 246 && tx >= 44 && tx <= 196)
+    {
+      myPet.isDead = false;
+      myPet.deathReason = DEATH_NONE;
+      myPet.initialized = false;
+      resetSurvivalTimers(true, true);
+      savePet();
+      currentState = STATE_SELECT;
+    }
+    wasTouching = touching;
+    return;
+  }
 
   if (currentState == STATE_RESET_GREETING || isBuyItemAnimActive(millis()))
   {
@@ -2512,6 +2562,8 @@ void handleTouch()
         myPet.type = 2;
         myPet.stage = 0;
         myPet.evoPoints = 0;
+        myPet.hunger = 80;
+        myPet.happiness = 80;
         myPet.fatigue = 0;
         myPet.steroidQty = 0;
         myPet.testQty = 0;
@@ -2519,6 +2571,9 @@ void handleTouch()
         myPet.hairStage = HAIR_STAGE_FULL;
         myPet.isNapping = false;
         myPet.napStartMs = 0;
+        myPet.isDead = false;
+        myPet.deathReason = DEATH_NONE;
+        resetSurvivalTimers(true, true);
         myPet.variant = random(0, LIFTER_VARIANT_COUNT);
         elapsedStageMs = 0;
         resetGreetingAnimActive = true;
@@ -2580,9 +2635,9 @@ void handleTouch()
       {
         handleSettingsTouch(tx, ty, true);
       }
-       else if (currentState == STATE_SET_TIME)
+      else if (currentState == STATE_SET_TIME)
       {
-handleSetTimeTouch(tx, ty, true);
+        handleSetTimeTouch(tx, ty, true);
       }
       else if (currentState == STATE_VISIT)
       {
@@ -2650,6 +2705,10 @@ handleSetTimeTouch(tx, ty, true);
             petDistance = 0;
             myPet.happiness = min(100, myPet.happiness + 5);
             myPet.fatigue = max(0, myPet.fatigue - 2);
+            if (myPet.fatigue < EXHAUST_FATIGUE_THRESHOLD)
+            {
+              resetSurvivalTimers(false, true);
+            }
             if (!isNappingActive(millis()))
             {
               currentAction = "PET";
@@ -2736,6 +2795,19 @@ void loop()
 
   handleTouch();
 
+  if (lastStageCheckTime == 0)
+    lastStageCheckTime = now;
+  unsigned long dtStage = now - lastStageCheckTime;
+  lastStageCheckTime = now;
+
+  if (myPet.isDead || currentState == STATE_DEAD)
+  {
+    currentState = STATE_DEAD;
+    renderUI();
+    delay(20);
+    return;
+  }
+
   unsigned long effectiveResetDuration = (RESET_ANIM_DURATION_MS > 0) ? RESET_ANIM_DURATION_MS : 4000;
   if (currentState == STATE_RESET_GREETING &&
       (!isResetGreetingAnimActive() || (now >= resetGreetingStartMs && (now - resetGreetingStartMs >= effectiveResetDuration))))
@@ -2746,12 +2818,6 @@ void loop()
   }
 
   bool inGreeting = (currentState == STATE_RESET_GREETING) || isBuyItemAnimActive(now);
-  if (lastStageCheckTime == 0)
-    lastStageCheckTime = now;
-  unsigned long dtStage = now - lastStageCheckTime;
-  lastStageCheckTime = now;
-  (void)dtStage;
-
   bool napActive = isNappingActive(now);
   if (napActive && currentAction != "NAP")
   {
@@ -2782,12 +2848,34 @@ void loop()
       if (napActive)
       {
         myPet.fatigue = max(0, myPet.fatigue - 5);
+        if (myPet.fatigue < EXHAUST_FATIGUE_THRESHOLD)
+        {
+          resetSurvivalTimers(false, true);
+        }
       }
       else
       {
         myPet.fatigue = min(100, myPet.fatigue + 1);
       }
       savePet();
+    }
+
+    int deadReason = DEATH_NONE;
+    int survStatus = stepSurvivalTimers(dtStage, deadReason);
+    if (survStatus == 1)
+    {
+      savePet();
+      markMainScreenDirty();
+    }
+    else if (survStatus == 2)
+    {
+      currentAction = "DEAD";
+      activePlayItem = 0;
+      savePet();
+      currentState = STATE_DEAD;
+      renderUI();
+      delay(20);
+      return;
     }
   }
 

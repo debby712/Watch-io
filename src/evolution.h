@@ -8,6 +8,19 @@ static const unsigned long EVOLVE_INTERVAL_MS = 10UL * 60UL * 1000UL; // 測試�
 static const int STEROID_ITEM_ID = 99;
 static const int EVO_UNLOCK_STAGE = 3; // Stage 3 解鎖 Steroid / Test
 static const unsigned long NAP_DURATION_MS = 15UL * 60UL * 1000UL;
+
+// 生存與退階/死亡設定：餓太久 或 太久沒休息，每滿 2 小時退一 Stage；Stage 0 再滿 2 小時死亡
+static const unsigned long SURVIVAL_STEP_MS = 2UL * 60UL * 60UL * 1000UL;
+static const int STARVE_HUNGER_THRESHOLD = 0;
+static const int EXHAUST_FATIGUE_THRESHOLD = 100;
+
+enum DeathReason
+{
+    DEATH_NONE = 0,
+    DEATH_STARVED = 1,
+    DEATH_EXHAUSTED = 2
+};
+
 // 毛髮階段：0 = 滿髮, 1 = 脫髮, 2 = 光頭
 static const int HAIR_STAGE_FULL = 0;
 static const int HAIR_STAGE_THIN = 1;
@@ -34,6 +47,10 @@ struct PetData
     int hairStage = 0;    // 0: 滿髮, 1: 脫髮, 2: 光頭
     bool isNapping = false;
     unsigned long napStartMs = 0;
+    bool isDead = false;
+    int deathReason = DEATH_NONE;
+    unsigned long starveAccumMs = 0;  // 飢餓達標累計毫秒數
+    unsigned long exhaustAccumMs = 0; // 疲勞達標累計毫秒數
 };
 
 enum FaceExpression
@@ -132,6 +149,7 @@ inline int getRequiredEvoPointsForStage(int stage)
     }
     return 300;
 }
+
 // 計算目前總進化點數（0..600）
 inline int getTotalEvoPoints()
 {
@@ -156,8 +174,8 @@ inline float getPetWeightKg()
     int totalPts = getTotalEvoPoints();
     return 50.0f + (totalPts * 750.0f) / 600.0f;
 }
+
 // 器材價值梯度：依指定器材 ID 回傳每次 Workout 獲得的進化點數
-// 新增器材只要在這裡補參數或 case 即可
 inline int getWorkoutEvoGainByIds(
     int itemId,
     int idDumbell,
@@ -176,7 +194,7 @@ inline int getWorkoutEvoGainByIds(
         return 18;
     if (itemId == idTreadmill)
         return 21;
-    return 5; // 徒手或其他基礎訓練
+    return 5;
 }
 
 // Stage < 3 時不可使用 Steroid / Test
@@ -188,7 +206,7 @@ inline bool canUseEnhancer(int stage)
 // 結算 myPet 進化點數並處理升級（支援跨階進位）
 inline bool addEvolutionPoints(int gainPoints)
 {
-    if (gainPoints <= 0)
+    if (gainPoints <= 0 || myPet.isDead)
     {
         return false;
     }
@@ -244,7 +262,6 @@ inline unsigned long getHappyDecayIntervalMs(int type, int stage)
     return (type == 2) ? humanHappyMs[s] : petHappyMs[s];
 }
 
-// 暫不做外觀上的進化：各 Stage 維持統一基礎色彩與 scale = 1
 inline StageVisualStyle getStageVisualStyle(int type, int stage)
 {
     (void)type;
@@ -309,11 +326,9 @@ inline void advanceHairLossOnBoostItem()
 }
 
 // 套用 Steroid / Test（需達 Stage 3）：
-// - 增加進化點數（加快 Stage 3 -> 4 衝刺）
-// - 增加 fatigue 並推進掉髮階段
 inline bool applyEnhancerItemEffect(bool isTest)
 {
-    if (!canUseEnhancer(myPet.stage))
+    if (!canUseEnhancer(myPet.stage) || myPet.isDead)
     {
         return false;
     }
@@ -371,4 +386,90 @@ inline bool isNappingActive(unsigned long nowMs = millis())
 inline bool resolveWakeMonDuringNap(unsigned long nowMs = millis())
 {
     return isNappingActive(nowMs);
+}
+
+// 重設生存累計計時器（例如餵食恢復飢餓、午睡恢復疲勞或建立新寵物時）
+inline void resetSurvivalTimers(bool resetStarve = true, bool resetExhaust = true)
+{
+    if (resetStarve)
+        myPet.starveAccumMs = 0;
+    if (resetExhaust)
+        myPet.exhaustAccumMs = 0;
+}
+
+// 推進生存累計計時器：
+// 回傳值：0 = 無變化, 1 = 退一 Stage, 2 = 死亡
+inline int stepSurvivalTimers(unsigned long dtMs, int &outReason)
+{
+    outReason = DEATH_NONE;
+    if (!myPet.initialized || myPet.isDead)
+    {
+        return 0;
+    }
+
+    if (myPet.hunger > STARVE_HUNGER_THRESHOLD)
+    {
+        myPet.starveAccumMs = 0;
+    }
+    else
+    {
+        myPet.starveAccumMs += dtMs;
+    }
+
+    if (myPet.fatigue < EXHAUST_FATIGUE_THRESHOLD)
+    {
+        myPet.exhaustAccumMs = 0;
+    }
+    else
+    {
+        myPet.exhaustAccumMs += dtMs;
+    }
+
+    int resultStatus = 0;
+
+    while (myPet.starveAccumMs >= SURVIVAL_STEP_MS && !myPet.isDead)
+    {
+        myPet.starveAccumMs -= SURVIVAL_STEP_MS;
+        outReason = DEATH_STARVED;
+
+        if (myPet.stage > 0)
+        {
+            myPet.stage--;
+            myPet.evoPoints = 0;
+            resultStatus = max(resultStatus, 1);
+        }
+        else
+        {
+            myPet.isDead = true;
+            myPet.deathReason = DEATH_STARVED;
+            myPet.isNapping = false;
+            myPet.starveAccumMs = 0;
+            myPet.exhaustAccumMs = 0;
+            return 2;
+        }
+    }
+
+    while (myPet.exhaustAccumMs >= SURVIVAL_STEP_MS && !myPet.isDead)
+    {
+        myPet.exhaustAccumMs -= SURVIVAL_STEP_MS;
+        outReason = DEATH_EXHAUSTED;
+
+        if (myPet.stage > 0)
+        {
+            myPet.stage--;
+            myPet.evoPoints = 0;
+            resultStatus = max(resultStatus, 1);
+        }
+        else
+        {
+            myPet.isDead = true;
+            myPet.deathReason = DEATH_EXHAUSTED;
+            myPet.isNapping = false;
+            myPet.starveAccumMs = 0;
+            myPet.exhaustAccumMs = 0;
+            return 2;
+        }
+    }
+
+    return resultStatus;
 }
